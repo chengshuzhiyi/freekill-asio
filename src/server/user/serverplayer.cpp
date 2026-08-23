@@ -196,7 +196,13 @@ void ServerPlayer::onDisconnected() {
   auto room_ = getRoom().lock();
 
   if (!insideGame()) {
-    um.deletePlayer(*this);
+    if (auto lobby = dynamic_pointer_cast<Lobby>(room_)) {
+      auto connId = getConnId();
+      um.deletePlayer(*this);
+      lobby->removePlayerByConnId(connId);
+    } else {
+      um.deletePlayer(*this);
+    }
   } else if (thinking()) {
     auto room = dynamic_pointer_cast<Room>(room_);
     if (!room) return;

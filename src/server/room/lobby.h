@@ -20,6 +20,7 @@ public:
 
   void addPlayer(ServerPlayer &player) final;
   void removePlayer(ServerPlayer &player) final;
+  void removePlayerByConnId(int connId);
   void handlePacket(ServerPlayer &sender, const Packet &packet) final;
 
   void updateOnlineInfo();
