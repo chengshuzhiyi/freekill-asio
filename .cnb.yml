@@ -1,0 +1,48 @@
+$:
+  tag_push:
+    - name: build-and-release-amd64
+      docker:
+        image: alpine:latest
+      stages:
+        - &s_build
+          name: build
+          script: |
+            apk add --no-cache git
+            mkdir -p /root
+            cp -r . /root/freekill-asio
+            sh /root/freekill-asio/distro/static-build/alpine-build.sh
+        - &s_rename
+          name: rename-package
+          script: |
+            CURRENT_TAG="${RELEASE_TAG:-$CNB_BRANCH}"
+            echo "Release tag: $CURRENT_TAG"
+            cp /root/freekill-asio-static.tar.gz ./freekill-asio-static-${CURRENT_TAG}-amd64.tar.gz
+            ls -la ./freekill-asio-static-*-amd64.tar.gz
+        - &s_upload
+          name: upload-artifact
+          image: cnbcool/attachments:latest
+          settings:
+            attachments:
+              - ./freekill-asio-static-*-amd64.tar.gz
+        - name: create-release
+          type: git:release
+          options:
+            title: ${CNB_BRANCH}
+            descriptionFromFile: CHANGELOG.md
+            latest: true
+
+  web_trigger_build_release:
+    - name: build-and-release-amd64 (manual)
+      docker:
+        image: alpine:latest
+      stages:
+        - *s_build
+        - *s_rename
+        - *s_upload
+        - name: create-release
+          type: git:release
+          options:
+            tag: ${RELEASE_TAG}
+            title: ${RELEASE_TAG}
+            descriptionFromFile: CHANGELOG.md
+            latest: true

@@ -1,0 +1,12 @@
+branch:
+  - buttons:
+      - name: 手动构建 Release
+        description: 手动触发静态编译构建并发布 Release
+        event: web_trigger_build_release
+        inputs:
+          RELEASE_TAG:
+            name: Release Tag
+            description: 要发布的 Release 版本标签
+            type: input
+            required: true
+            placeholder: 如 v0.2.0
