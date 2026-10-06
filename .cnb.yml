@@ -40,16 +40,6 @@ $:
         - *s_build
         - *s_rename
         - *s_upload
-        - name: prepare-release
-          if: test "$CREATE_RELEASE" = "true" && test -n "$RELEASE_TAG"
-          script: |
-            apk add --no-cache git
-            git fetch --tags
-            if ! git rev-parse "${RELEASE_TAG}^{tag}" >/dev/null 2>&1; then
-              echo "ERROR: RELEASE_TAG=${RELEASE_TAG} is not a valid git tag in this repository"
-              exit 1
-            fi
-            echo "Tag ${RELEASE_TAG} validated OK, proceed to create Release"
         - name: create-release
           if: test "$CREATE_RELEASE" = "true" && test -n "$RELEASE_TAG"
           type: git:release
