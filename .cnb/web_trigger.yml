@@ -1,0 +1,17 @@
+branch:
+  - buttons:
+      - name: 手动重新构建
+        description: 手动触发静态编译构建
+        event: web_trigger_build_release
+        inputs:
+          RELEASE_TAG:
+            name: 版本标签
+            description: 创建 Release 时必填，必须是已存在的 git tag
+            type: input
+            required: true
+            placeholder: 如 v0.2.0
+          CREATE_RELEASE:
+            name: 同时创建 Release
+            description: 请确保对应的tag已存在
+            type: switch
+            default: false
