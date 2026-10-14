@@ -4,7 +4,7 @@
 
 std::string_view titleCommandHelp() {
   return R"(===== Title commands / 称号管理 =====
-title help                          显示称号命令帮助。
+title help                          显示称号命令帮助；只输入 title 也可。
 title list                          查看已注册的正式称号、文字和样式代号。
 title add <id> <style> <text...>      新增称号；同 ID 更新文字/样式，保留拥有和装备关系。
 title grant <id> <name>...           按账号名发放称号，可一次指定多个账号。
@@ -16,11 +16,23 @@ title rules                         查看当前自动发放条件和启用状�
 title progress <name>               查看账号累计有效局数与累计对局时长。
 自动规则默认文件：packages/player_titles/auto_rewards.json，可通过 titleAutoRewardsFile 配置路径。
 conditions.games 为累计有效局数，play_minutes 为累计对局分钟；match=all 全部满足，any 满足其一。
+每局结算后用最新累计统计检查未拥有称号，达标立即发放并刷新在线账号；登录和重载也会补查。
 每个账号同一称号自动发放一次；管理员撤销后不会自动补回，可用 title grant 恢复。
-示例：title add rem_supporter player_titles.gold 蕾姆守护者
-示例：title grant rem_supporter 玩家账号
-示例：title grant-all rem_supporter
-示例：title revoke rem_supporter 玩家账号
+===== Examples / 完整示例 =====
+title help
+title list
+title add rem_supporter player_titles.gold 蕾姆守护者
+title add rem_supporter player_titles.frost 蕾姆守护者
+title grant rem_supporter 玩家一
+title grant rem_supporter 玩家一 玩家二
+title grant-all rem_supporter
+title revoke rem_supporter 玩家一 玩家二
+title rm rem_supporter 玩家一
+title show 玩家一
+title reload
+title rules
+title progress 玩家一
+（玩家一/玩家二需替换为真实账号名；第二条 add 示例修改同 ID 的样式。）
 注册不会自动发放；发放不会强制装备，玩家在个人信息/称号中选择。
 <name> 为已注册的账号名，不是账号 ID；离线账号也可发放。
 ID 和样式代号为 1~64 个英文字母、数字或 _.-；test_ 前缀仅用于隔离测试。

@@ -89,7 +89,11 @@ size_t TitleRewards::loadFile(const std::string &filename) {
 std::vector<AccountTitle> TitleRewards::evaluate(int userId, const TitleProgress &progress) {
   std::vector<AccountTitle> granted;
   if (!active || userId <= 0) return granted;
+  std::set<std::string> owned;
+  for (const auto &title : store.profile(userId).owned) owned.insert(title.id);
   for (const auto &rule : activeRules) {
+    // Check only unowned titles; the atomic claim also honors admin revocations.
+    if (owned.contains(rule.title.id)) continue;
     if (rule.matches(progress) && store.grantAutomatic(userId, rule.title.id))
       granted.push_back(rule.title);
   }
