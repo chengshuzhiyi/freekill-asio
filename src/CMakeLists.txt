@@ -18,6 +18,7 @@ set(freekill_SRCS
   "server/user/auth.cpp"
   "server/user/serverplayer.cpp"
   "server/user/user_manager.cpp"
+  "server/user/title_store.cpp"
 
   "server/room/roombase.cpp"
   "server/room/lobby.cpp"
@@ -34,6 +35,7 @@ set(freekill_SRCS
   "server/gamelogic/rpc-dispatchers.cpp"
 
   "server/admin/shell.cpp"
+  "server/admin/title_command.cpp"
   "server/admin/admin_service.cpp"
   "server/admin/admin_http.cpp"
 )

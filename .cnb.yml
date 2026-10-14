@@ -7,14 +7,23 @@ $:
         - &s_build
           name: build
           script: |
+            set -e
+            . ./distro/build-version.sh
+            SOURCE_VERSION=$(fk_project_version "$PWD")
+            CURRENT_TAG="${RELEASE_TAG:-$CNB_BRANCH}"
+            fk_check_release_tag "$SOURCE_VERSION" "$CURRENT_TAG"
             apk add --no-cache git
             mkdir -p /root
             cp -r . /root/freekill-asio
-            sh /root/freekill-asio/distro/static-build/alpine-build.sh
+            FK_SOURCE_DIR=/root/freekill-asio sh /root/freekill-asio/distro/static-build/alpine-build.sh
         - &s_rename
           name: rename-package
           script: |
-            CURRENT_TAG="${RELEASE_TAG:-$CNB_BRANCH}"
+            set -e
+            . /root/freekill-asio/distro/build-version.sh
+            SOURCE_VERSION=$(fk_project_version /root/freekill-asio)
+            fk_check_release_tag "$SOURCE_VERSION" "${RELEASE_TAG:-$CNB_BRANCH}"
+            CURRENT_TAG="v$SOURCE_VERSION"
             echo "Release tag: $CURRENT_TAG"
             cp /root/freekill-asio-static.tar.gz ./freekill-asio-static-${CURRENT_TAG}-amd64.tar.gz
             ls -la ./freekill-asio-static-*-amd64.tar.gz

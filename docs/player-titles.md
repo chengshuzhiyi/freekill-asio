@@ -1,0 +1,64 @@
+# 称号管理与部署
+
+称号命令在运行中的 `fk-asio>` 服务端控制台输入，不是 Linux 系统命令。输入 `help` 或 `title help` 可查看完整用法，主命令支持已有的 Tab 补全。
+
+## 源码基线
+
+称号系统以 CNB 仓库 https://cnb.cool/Qsgs-Fans/freekill-asio 为维护基线，包含该仓库的构建脚本、房间日志和账号检测更新。后续从这份仓库构建和修改；不要用旧版仓库的整文件覆盖新版本。
+
+当前称号系统版本为 `v0.1.19`。项目版本以根目录 `CMakeLists.txt` 为准，本地和 CNB 打包流程读取同一版本；构建后检查程序的 `--version` 输出，拒绝将旧程序打入新版本包。CNB 标签或手动 Release Tag 使用 `v0.1.19`，与源码不符会停止。
+
+## 日常操作
+
+```text
+title add rem_supporter player_titles.gold 蕾姆守护者
+title grant rem_supporter 玩家账号
+title show 玩家账号
+title list
+title revoke rem_supporter 玩家账号
+```
+
+- `add <id> <style> <text...>`：新增称号定义。同一个 ID 再次 add 会修改文字和样式，保留原来的拥有、装备关系。只注册，不发放、不自动装备。称号文字直接写在最后，无需引号，可以包含空格，最多 96 个 UTF-8 字节；聊天栏会根据宽度截断长文字，建议简短。
+- `grant <id> <name>...`：向已经注册的账号发放，支持离线账号和批量账号，例如 `title grant rem_supporter 玩家一 玩家二`。全部账号先验证存在，再统一写入；输入错误不会只发放一部分。重复发放不会重复添加。
+- `revoke <id> <name>...`：撤销账号拥有的称号，如果已装备，会同步卸下。`rm` 是别名，例如 `title rm rem_supporter 玩家账号`。这不删除称号定义，也不影响其他账号。
+- `show <name>`：查询账号拥有列表和装备状态。
+- `list`：查询全部正式称号定义、文字和样式代号。
+
+`<name>` 是注册账号名，与 whitelist 命令使用的账号名称一致，不是账号数字 ID。不要添加引号；账号名称遵守现有注册和控制台规则。ID 和样式代号支持 1~64 个英文字母、数字以及 `_`、`.`、`-`。`test_` 前缀只用于隔离测试，不能由正式命令注册、发放、撤销或装备；旧测试记录保留但不会显示在正式列表中。
+
+在线账号在命令成功后收到个人称号列表和装备状态的刷新，修改定义会刷新在线拥有者；离线账号下次登录读取。发放不会替玩家装备，玩家进入“个人信息 → 称号”选择已拥有的称号。新账号没有默认称号。
+
+## 可用样式
+
+| 代号 | 当前效果 |
+| --- | --- |
+| `player_titles.starlight` | 动态流光 |
+| `player_titles.ember` | 动态呼吸亮边 |
+| `player_titles.gold` | 静态金色墨底 |
+| `player_titles.frost` | 静态冰蓝浅底 |
+| `player_titles.orange` | 基础橙色徽标 |
+| `player_titles.indigo` | 基础青色徽标 |
+| `player_titles.purple` | 基础紫色徽标 |
+
+服务器只保存代号，不保存样式文件，也不会下载或执行代号对应的文件。客户端 `packages/player_titles/styles.lua` 把代号映射到本地 QML；新增样式后，需要向客户端发布这份映射和对应文件，再在 title add 中使用新代号。未知样式显示默认徽标。四款定制样式高 14 px、宽不超过 100 px，在聊天头像旁、昵称上方显示。
+
+## 部署顺序
+
+本次提供源码和客户端资源更新，未部署远端服务器。asio 完整程序需要在项目支持的 Linux 构建环境重新编译。
+
+1. 在有权管理的游戏服备份现有服务程序和 `server/` 数据目录。如果称号库已存在，用 SQLite 在线备份功能，或停服后复制；不要在写入时只复制数据库主文件。
+2. 使用更新后的完整 asio 源码构建。示例在 Linux 仓库目录执行：
+
+   ```sh
+   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+   cmake --build build -j2
+   ./build/freekill-asio --version
+   ```
+
+   版本输出应包含 `v0.1.19`。构建依赖见仓库 README。`title_store_test.cpp` 是独立模块测试，不编入服务器主程序。
+3. 停止旧服务，将新的 `build/freekill-asio` 安装到原服务程序位置，从原服务工作目录启动；保留 `server/users.db`、原配置和已有 `server/titles.db`。首次启动会自动创建称号数据库表，不会自动创建样例或发放称号。
+4. 发布匹配的客户端称号核心代码（`Fk`，以及项目中的 `packages/freekill-core/Fk`）和正式样式包 `packages/player_titles`。客户端重启加载更新。只有样式压缩包不能代替核心代码更新，也不能代替 asio 程序更新。
+5. 确认服务器 `disabledFeatures` 没有禁用 `PlayerTitles`。正式客户端/服务器保持 `consoleTitles: false`、`titleTestMode: false`，不复制 `test/player_titles` 的测试扩展或测试账号数据库到正式环境。
+6. 在 `fk-asio>` 中用 title add 注册实际要发放的称号，再用 title grant 发放给现有账号。测试玩家打开“个人信息 → 称号”装备，并发一条聊天消息验证。
+
+仅增加或发放称号不需要再次编译或重启服务器；新增 QML 样式需要更新客户端。临时修改正式数据库不再是日常管理方式。

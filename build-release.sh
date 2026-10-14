@@ -2,12 +2,11 @@
 # =============================================================
 # freekill-asio 一键打包脚本 (Linux)
 # 用法: ./build-release.sh
-# 产物: dist/freekill-asio-v0.1.18.tar.gz
-# 部署: tar xf 该包 → cd freekill-asio-v0.1.18 → ./start.sh
+# 产物: dist/freekill-asio-v0.1.19.tar.gz（版本从 CMakeLists.txt 读取）
+# 部署: tar xf 该包 → cd freekill-asio-v0.1.19 → ./start.sh
 # =============================================================
 set -e
 
-VERSION="v0.1.18"          # 打包版本号（同时同步到 CMakeLists.txt，二进制会打印该版本）
 NPROC="$(nproc 2>/dev/null || echo 4)"
 
 # 包内运行的启动脚本（运行时依赖 ./packages ./server 等相对路径，必须先 cd 进包目录）
@@ -72,27 +71,18 @@ check_compiler() {
   fi
 }
 
-# ---------- 2. 同步版本号到 CMakeLists.txt ----------
-bump_version() {
-  local cur
-  cur="$(sed -n 's/^project(freekill-asio VERSION \([0-9.]*\)).*/\1/p' CMakeLists.txt)"
-  if [ -n "$cur" ] && [ "$cur" != "${VERSION#v}" ]; then
-    say "同步版本号: CMakeLists.txt $cur -> ${VERSION#v}"
-    sed -i "s/^project(freekill-asio VERSION [0-9.]*).*/project(freekill-asio VERSION ${VERSION#v})/" CMakeLists.txt
-  fi
-}
-
 # ---------- 3. 编译 ----------
 build() {
   say "cmake 配置中 (Release)..."
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
   say "编译中 (-j$NPROC)..."
-  cmake --build build -j"$NPROC"
+  cmake --build build --clean-first -j"$NPROC"
+  fk_check_binary_version "$FK_PROJECT_VERSION" "$PWD/build/freekill-asio"
 }
 
 # ---------- 4. 打包 ----------
 package() {
-  local dist="dist/freekill-asio-$VERSION"
+  local dist="dist/freekill-asio-$FK_PACKAGE_VERSION"
   rm -rf "$dist"
   mkdir -p "$dist/packages" "$dist/server"
   cp build/freekill-asio "$dist/freekill-asio"
@@ -102,14 +92,14 @@ package() {
   printf '%s' "$START_SCRIPT" > "$dist/start.sh"
   chmod +x "$dist/start.sh"
 
-  tar -czf "dist/freekill-asio-$VERSION.tar.gz" -C dist "freekill-asio-$VERSION"
+  tar -czf "dist/freekill-asio-$FK_PACKAGE_VERSION.tar.gz" -C dist "freekill-asio-$FK_PACKAGE_VERSION"
 
   echo
   say "构建完成!"
-  echo    "  包文件: $(pwd)/dist/freekill-asio-$VERSION.tar.gz"
+  echo    "  包文件: $(pwd)/dist/freekill-asio-$FK_PACKAGE_VERSION.tar.gz"
   echo    "  部署方法:"
-  echo    "    tar xf dist/freekill-asio-$VERSION.tar.gz"
-  echo    "    cd freekill-asio-$VERSION"
+  echo    "    tar xf dist/freekill-asio-$FK_PACKAGE_VERSION.tar.gz"
+  echo    "    cd freekill-asio-$FK_PACKAGE_VERSION"
   echo    "    ./start.sh"
   echo    "  启动后进入 CLI 安装游戏核心包（否则无法游玩）:"
   echo    "    install https://gitee.com/Qsgs-Fans/freekill-core"
@@ -117,11 +107,15 @@ package() {
 
 cd "$(dirname "$0")" || die "无法进入仓库目录"
 [ -f CMakeLists.txt ] || die "请在 freekill-asio 仓库根目录运行本脚本"
+. ./distro/build-version.sh
+FK_PROJECT_VERSION=$(fk_project_version "$PWD")
+FK_PACKAGE_VERSION="v$FK_PROJECT_VERSION"
+fk_check_release_tag "$FK_PROJECT_VERSION" "${RELEASE_TAG:-}"
 
 main() {
+  say "构建版本: $FK_PACKAGE_VERSION"
   install_deps
   check_compiler
-  bump_version
   build
   package
 }

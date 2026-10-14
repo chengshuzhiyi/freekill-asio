@@ -14,6 +14,7 @@ class Shell;
 class AdminHttpServer;
 class Sqlite3;
 class DbThread;
+class TitleStore;
 
 struct ServerConfig {
   std::vector<std::string> banWords;
@@ -57,6 +58,7 @@ public:
   RoomManager &room_manager() const;
   TaskManager &task_manager() const;
   Sqlite3 &database();
+  TitleStore &titles();
   DbThread &gameDatabase();  // gamedb的getter
   Shell &shell();
 
@@ -94,6 +96,7 @@ private:
   std::unique_ptr<ServerSocket> m_socket;
 
   std::unique_ptr<Sqlite3> db;
+  std::unique_ptr<TitleStore> m_titles;
   std::unique_ptr<DbThread> gamedb;
   std::mutex transaction_mutex;
 

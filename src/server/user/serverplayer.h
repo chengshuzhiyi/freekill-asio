@@ -59,6 +59,8 @@ public:
   void setThinking(bool t);
 
   void onNotificationGot(const Packet &);
+  void sendTitleProfile(bool ok = true, const std::string &error = "");
+  void publishTitle();
   void onReplyReady();
   void onStateChanged();
   void onReadyChanged();

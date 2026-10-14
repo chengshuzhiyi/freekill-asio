@@ -9,4 +9,4 @@ branch:
             description: 要发布的 Release 版本标签
             type: input
             required: true
-            placeholder: 如 v0.2.0
+            placeholder: v0.1.19（须与源码版本一致）

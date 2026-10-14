@@ -7,6 +7,12 @@ set -e  # 遇到任何错误立即退出
 LUA_VERSION="5.4.8"
 ROOT_DIR="/root"
 NPROC=$(nproc || echo 4)
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+SOURCE_DIR=$(CDPATH= cd -- "${FK_SOURCE_DIR:-$SCRIPT_DIR/../..}" && pwd)
+. "$SOURCE_DIR/distro/build-version.sh"
+FK_PROJECT_VERSION=$(fk_project_version "$SOURCE_DIR")
+fk_check_release_tag "$FK_PROJECT_VERSION" "${RELEASE_TAG:-}"
+echo "[+] 使用当前源码快照：$SOURCE_DIR (v$FK_PROJECT_VERSION)"
 
 echo '[+] 设置构建环境'
 
@@ -180,22 +186,10 @@ gcc src/lua_patched.c -o lua \
 # -------------------------------
 # 编译 freekill-asio（静态）
 # -------------------------------
-if [ ! -d "$ROOT_DIR/freekill-asio" ]; then
-  echo '[+] 克隆 freekill-asio'
-  cd "$ROOT_DIR"
-  git clone https://github.com/Qsgs-Fans/freekill-asio
-else
-  echo '[+] 更新 freekill-asio'
-  cd "$ROOT_DIR"/freekill-asio
-  git pull
-fi
-
 echo '[+] 静态编译 freekill-asio'
-cd "$ROOT_DIR/freekill-asio"
-mkdir -p build && cd build
-cmake .. --toolchain=../distro/static-build/alpine_static.cmake 2&>/dev/null || true
-cmake .. --toolchain=../distro/static-build/alpine_static.cmake || true
-make -j$NPROC
+cmake -S "$SOURCE_DIR" -B "$SOURCE_DIR/build" --toolchain="$SOURCE_DIR/distro/static-build/alpine_static.cmake"
+cmake --build "$SOURCE_DIR/build" --clean-first -j"$NPROC"
+fk_check_binary_version "$FK_PROJECT_VERSION" "$SOURCE_DIR/build/freekill-asio"
 cd "$ROOT_DIR"
 
 # -------------------------------
@@ -209,14 +203,14 @@ mkdir -p "$DIST_DIR"
 
 cd "$DIST_DIR"
 
-cp -r "$ROOT_DIR/freekill-asio/packages" .
+cp -r "$SOURCE_DIR/packages" .
 rm -f packages/.gitignore
 rm -f packages/*.db
 
-cp -r "$ROOT_DIR/freekill-asio/server" .
+cp -r "$SOURCE_DIR/server" .
 rm -f server/*.db
 rm -f server/rsa*
-cp -r "$ROOT_DIR/freekill-asio/freekill.server.config.json.example" .
+cp -r "$SOURCE_DIR/freekill.server.config.json.example" .
 
 # 复制 CA 证书
 mkdir -p certs
@@ -224,7 +218,7 @@ cp -rL /etc/ssl/certs/* certs/ 2>/dev/null || true
 
 # 创建 bin 目录并复制二进制
 mkdir -p bin
-cp "$ROOT_DIR/freekill-asio/build/freekill-asio" bin/
+cp "$SOURCE_DIR/build/freekill-asio" bin/
 cp "$LUA_DIR/lua" bin/lua5.4
 
 strip bin/freekill-asio
@@ -237,15 +231,16 @@ cp "$LUASOCKET_DIR/src/"*.lua luasocket/
 # 创建启动脚本
 cat << 'EOF' > freekill-asio
 #!/bin/sh
+cd "$(dirname "$0")" || exit 1
 
 # 令freekill-asio在execlp时能找到lua5.4
-export PATH=$(pwd)/bin:${PATH}
+export PATH="$PWD/bin:${PATH}"
 
 # 令lua5.4能正确require "socket"
 # 我也不知道为什么这里不需要写一个?.lua跟在后面 但总之这样就能跑 不能跑的话就补个?.lua
-export LUA_PATH=";;$(pwd)/luasocket/"
+export LUA_PATH=";;$PWD/luasocket/"
 
-freekill-asio $@
+exec "$PWD/bin/freekill-asio" "$@"
 EOF
 
 chmod +x freekill-asio

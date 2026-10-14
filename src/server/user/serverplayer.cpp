@@ -2,6 +2,8 @@
 
 #include "server/user/serverplayer.h"
 #include "core/player.h"
+#include "server/user/title_store.h"
+#include <nlohmann/json.hpp>
 #include "server/user/user_manager.h"
 #include "server/server.h"
 #include "server/gamelogic/roomthread.h"
@@ -166,7 +168,61 @@ void ServerPlayer::setThinking(bool t) {
   m_thinking = t;
 }
 
+namespace {
+bool titlesEnabled() {
+  const auto &disabled = Server::instance().config().disabledFeatures;
+  return std::ranges::find(disabled, "PlayerTitles") == disabled.end();
+}
+nlohmann::json titleJson(const AccountTitle &title) {
+  return {{"id", title.id}, {"title", title.title}, {"style", title.style}};
+}
+}
+
+void ServerPlayer::sendTitleProfile(bool ok, const std::string &error) {
+  if (getId() <= 0) return;
+  using json = nlohmann::json;
+  try {
+    auto profile = Server::instance().titles().profile(getId());
+    json owned = json::array();
+    for (const auto &title : profile.owned) owned.push_back(titleJson(title));
+    const auto data = json::to_cbor(json{
+      {"playerId", getId()}, {"titles", owned}, {"equipped", titleJson(profile.equipped)},
+      {"ok", ok}, {"error", error}, {"supported", titlesEnabled()}
+    });
+    doNotify("TitleProfile", std::string(data.begin(), data.end()));
+  } catch (const std::exception &e) {
+    spdlog::error("Title profile failed for user {}: {}", getId(), e.what());
+    doNotify("ErrorDlg", "Title service unavailable");
+  }
+}
+
+void ServerPlayer::publishTitle() {
+  if (getId() <= 0 || !titlesEnabled()) return;
+  auto title = titleJson(Server::instance().titles().profile(getId()).equipped);
+  title["playerId"] = getId();
+  const auto data = nlohmann::json::to_cbor(title);
+  Server::instance().broadcast("PlayerTitle", std::string(data.begin(), data.end()));
+}
+
 void ServerPlayer::onNotificationGot(const Packet &packet) {
+  // Account actions work in both the lobby and a room, with identity from this connection.
+  if (packet.command == "GetTitleProfile") { sendTitleProfile(); return; }
+  if (packet.command == "UpdateTitle") {
+    try {
+      if (!titlesEnabled() || packet.cborData.size() > 256) {
+        sendTitleProfile(false, "称号更新不可用"); return;
+      }
+      auto data = nlohmann::json::from_cbor(packet.cborData);
+      if (!data.is_string()) { sendTitleProfile(false, "无效的称号请求"); return; }
+      bool ok = Server::instance().titles().equip(getId(), data.get<std::string>());
+      sendTitleProfile(ok, ok ? "" : "你尚未拥有此称号");
+      if (ok) publishTitle();
+    } catch (const std::exception &e) {
+      spdlog::error("Title update failed for user {}: {}", getId(), e.what());
+      sendTitleProfile(false, "称号保存失败，请重试");
+    }
+    return;
+  }
   if (packet.command == "Heartbeat") {
     ttl = max_ttl;
     return;

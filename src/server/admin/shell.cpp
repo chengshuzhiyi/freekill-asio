@@ -2,6 +2,7 @@
 
 #include "server/admin/shell.h"
 #include "server/admin/admin_service.h"
+#include "server/admin/title_command.h"
 #include "core/packman.h"
 // #include "server/rpc-lua/rpc-lua.h"
 #include "server/server.h"
@@ -76,8 +77,11 @@ void Shell::helpCommand(StringList &) {
   HELP_MSG("{}: Ban a player's chat by his <name> and <duration> (??m/??h/??d/??mo).", "tempmute");
   HELP_MSG("{}: Unban 1 or more players' chat by their <name>.", "unmute");
   HELP_MSG("{}: Add or remove names from whitelist.", "whitelist");
+  HELP_MSG("{}: Register, grant, revoke and inspect account titles.", "title");
   HELP_MSG("{}: reset <name>'s password to 1234.", "resetpassword/rp");
 
+  spdlog::info("");
+  spdlog::info("{}", titleCommandHelp());
   spdlog::info("");
   spdlog::info("===== Package commands =====");
   HELP_MSG("{}: Install a new package from <url>.", "install");
@@ -661,6 +665,102 @@ void Shell::whitelistCommand(StringList &list) {
   }
 }
 
+namespace {
+void refreshTitleAccount(int userId) {
+  try {
+    auto player = Server::instance().user_manager().findPlayer(userId).lock();
+    if (player && player->isOnline()) {
+      player->sendTitleProfile();
+      player->publishTitle();
+    }
+  } catch (const std::exception &e) {
+    spdlog::warn("称号已保存，但账号 {} 的在线刷新失败，重连可重新读取：{}", userId, e.what());
+  }
+}
+
+void executeTitleCommand(const TitleAdminCommand &command) {
+  using Operation = TitleAdminCommand::Operation;
+  auto &server = Server::instance();
+  auto &store = server.titles();
+  if (command.operation == Operation::Help) {
+    spdlog::info("{}", titleCommandHelp());
+    return;
+  }
+  if (command.operation == Operation::List) {
+    const auto catalog = store.catalog();
+    if (catalog.empty()) spdlog::info("尚未注册正式称号，输入 title help 查看新增方法。");
+    for (const auto &title : catalog)
+      spdlog::info("{} | {} | {}", title.id, title.title, title.style);
+    return;
+  }
+  if (command.operation == Operation::Add) {
+    if (!store.upsertTitle(command.title)) {
+      spdlog::warn("称号保存失败：检查 ID、样式代号和文字长度；正式称号不能使用 test_ 前缀。");
+      return;
+    }
+    spdlog::info("已保存称号 {} | {} | {}；注册不会自动发放。",
+                 command.title.id, command.title.title, command.title.style);
+    for (const auto &[userId, player] : server.user_manager().getPlayers()) {
+      const auto profile = store.profile(userId);
+      if (std::ranges::any_of(profile.owned, [&](const AccountTitle &title) {
+            return title.id == command.title.id;
+          })) refreshTitleAccount(userId);
+    }
+    return;
+  }
+  // Resolve every account before changing ownership, preventing partial batch grants.
+  std::vector<int> ids;
+  for (const auto &name : command.accounts) {
+    if (!Sqlite3::checkString(name)) {
+      spdlog::warn("无效账号名 {}；本次未修改任何账号的称号。", name);
+      return;
+    }
+    auto accounts = server.database().select(fmt::format("SELECT id FROM userinfo WHERE name='{}';", name));
+    if (accounts.size() != 1) {
+      spdlog::warn("账号 {} 不存在；本次未修改任何账号的称号。", name);
+      return;
+    }
+    int id = std::stoi(accounts[0].at("id"));
+    if (id <= 0) throw std::runtime_error("账号 ID 无效。");
+    ids.push_back(id);
+  }
+  if (command.operation == Operation::Show) {
+    const auto profile = store.profile(ids.at(0));
+    spdlog::info("账号 {} 已拥有 {} 个称号，已装备：{}", command.accounts[0], profile.owned.size(),
+                 profile.equipped.id.empty() ? "无" : profile.equipped.id);
+    for (const auto &title : profile.owned)
+      spdlog::info("{} | {} | {}", title.id, title.title, title.style);
+    return;
+  }
+  const bool granting = command.operation == Operation::Grant;
+  bool ok = granting ? store.grant(ids, command.title.id) : store.revoke(ids, command.title.id);
+  if (!ok) {
+    spdlog::warn("称号 {} 未注册或不可管理；先用 title list/title add 检查。", command.title.id);
+    return;
+  }
+  for (size_t i = 0; i < ids.size(); ++i) {
+    spdlog::info("已{}称号 {}：{}", granting ? "发放" : "撤销", command.title.id, command.accounts[i]);
+    refreshTitleAccount(ids[i]);
+  }
+}
+}
+
+void Shell::titleCommand(StringList &list) {
+  try {
+    auto command = parseTitleCommand(list);
+    // Run on the server context so account lookup and notifications follow login/logout.
+    asio::post(Server::instance().context(), [command = std::move(command)] {
+      try {
+        executeTitleCommand(command);
+      } catch (const std::exception &e) {
+        spdlog::error("称号命令执行失败：{}", e.what());
+      }
+    });
+  } catch (const std::exception &e) {
+    spdlog::warn("{}", e.what());
+  }
+}
+
 void Shell::reloadConfCommand(StringList &) {
   Server::instance().reloadConfig();
   spdlog::info("Reloaded server config file.");
@@ -815,6 +915,7 @@ Shell::Shell() {
     {"tempmute", &Shell::tempmuteCommand},
     {"unmute", &Shell::unmuteCommand},
     {"whitelist", &Shell::whitelistCommand},
+    {"title", &Shell::titleCommand},
     {"reloadconf", &Shell::reloadConfCommand},
     {"r", &Shell::reloadConfCommand},
     {"resetpassword", &Shell::resetPasswordCommand},

@@ -5,6 +5,7 @@
 #include "server/room/room.h"
 #include "server/room/lobby.h"
 #include "server/user/user_manager.h"
+#include "server/user/title_store.h"
 #include "server/user/auth.h"
 #include "server/user/serverplayer.h"
 #include "network/server_socket.h"
@@ -50,6 +51,7 @@ Server::Server() : m_socket { nullptr } {
   m_task_manager = std::make_unique<TaskManager>();
 
   db = std::make_unique<Sqlite3>();
+  m_titles = std::make_unique<TitleStore>("./server/titles.db");
 
   reloadConfig();
   refreshMd5();
@@ -144,6 +146,8 @@ void Server::destroy() {
 auto Server::context() -> decltype(*main_io_ctx) {
   return *main_io_ctx;
 }
+
+TitleStore &Server::titles() { return *m_titles; }
 
 UserManager &Server::user_manager() const {
   return *m_user_manager;
