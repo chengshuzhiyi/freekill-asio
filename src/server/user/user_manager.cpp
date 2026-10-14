@@ -221,7 +221,7 @@ void UserManager::setupPlayer(ServerPlayer &player, bool all_info) {
   }
 
   player.sendTitleProfile();
-  if (std::ranges::find(Server::instance().config().disabledFeatures, "PlayerTitles")
+  if (std::ranges::find(Server::instance().config().disabledFeatures, std::string_view("PlayerTitles"))
       == Server::instance().config().disabledFeatures.end()) {
     try {
       json snapshot = json::array();

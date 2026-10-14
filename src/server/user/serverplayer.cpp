@@ -171,7 +171,7 @@ void ServerPlayer::setThinking(bool t) {
 namespace {
 bool titlesEnabled() {
   const auto &disabled = Server::instance().config().disabledFeatures;
-  return std::ranges::find(disabled, "PlayerTitles") == disabled.end();
+  return std::ranges::find(disabled, std::string_view("PlayerTitles")) == disabled.end();
 }
 nlohmann::json titleJson(const AccountTitle &title) {
   return {{"id", title.id}, {"title", title.title}, {"style", title.style}};
