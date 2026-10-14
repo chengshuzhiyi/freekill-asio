@@ -119,7 +119,7 @@ mime.a: $(MIME_OBJS)
 EOF
 
   make LUAV=5.4 clean
-  make LUAV=5.4 -j$NRPOC
+  make LUAV=5.4 -j"$NPROC"
   cd "$LUA_DIR"
 else
   echo '[*] luasocket 已编译，跳过...'

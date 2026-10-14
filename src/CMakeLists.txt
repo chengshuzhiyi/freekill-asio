@@ -42,12 +42,16 @@ set(freekill_SRCS
 
 target_precompile_headers(freekill-asio PRIVATE pch.h)
 target_sources(freekill-asio PRIVATE ${freekill_SRCS})
+set(FK_LOGGING_TARGET spdlog::spdlog)
+if(FK_STATIC_BUILD)
+  set(FK_LOGGING_TARGET spdlog::spdlog_header_only)
+endif()
 target_link_libraries(freekill-asio PRIVATE
   cbor
   sqlite3
   OpenSSL::Crypto
   git2
-  spdlog::spdlog
+  ${FK_LOGGING_TARGET}
   readline
   nlohmann_json::nlohmann_json
   ZLIB::ZLIB # -lz; zlib
