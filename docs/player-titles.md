@@ -13,6 +13,7 @@
 ```text
 title add rem_supporter player_titles.gold 蕾姆守护者
 title grant rem_supporter 玩家账号
+title grant-all rem_supporter
 title show 玩家账号
 title list
 title revoke rem_supporter 玩家账号
@@ -20,6 +21,7 @@ title revoke rem_supporter 玩家账号
 
 - `add <id> <style> <text...>`：新增称号定义。同一个 ID 再次 add 会修改文字和样式，保留原来的拥有、装备关系。只注册，不发放、不自动装备。称号文字直接写在最后，无需引号，可以包含空格，最多 96 个 UTF-8 字节；聊天栏会根据宽度截断长文字，建议简短。
 - `grant <id> <name>...`：向已经注册的账号发放，支持离线账号和批量账号，例如 `title grant rem_supporter 玩家一 玩家二`。全部账号先验证存在，再统一写入；输入错误不会只发放一部分。重复发放不会重复添加。
+- `grant-all <id>`：在执行时读取全部已注册账号，一次性发放同一个称号；包含离线、被封禁但尚未删除的账号。重复执行不会重复添加，在线账号立即刷新。未来新注册的账号不会自动获得这次发放。所有账号在一个称号库事务中完成，失败全部回滚。
 - `revoke <id> <name>...`：撤销账号拥有的称号，如果已装备，会同步卸下。`rm` 是别名，例如 `title rm rem_supporter 玩家账号`。这不删除称号定义，也不影响其他账号。
 - `show <name>`：查询账号拥有列表和装备状态。
 - `list`：查询全部正式称号定义、文字和样式代号。

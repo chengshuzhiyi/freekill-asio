@@ -79,6 +79,7 @@ void Shell::helpCommand(StringList &) {
   HELP_MSG("{}: Unban 1 or more players' chat by their <name>.", "unmute");
   HELP_MSG("{}: Add or remove names from whitelist.", "whitelist");
   HELP_MSG("{}: Register, grant, revoke and inspect account titles.", "title");
+  HELP_MSG("{}: device info <name>; 查看设备关联账号及最近 30 天有效注册名额，只读。", "device");
   HELP_MSG("{}: reset <name>'s password to 1234.", "resetpassword/rp");
 
   spdlog::info("");
@@ -725,6 +726,24 @@ void executeTitleCommand(const TitleAdminCommand &command) {
     }
     return;
   }
+  if (command.operation == Operation::GrantAll) {
+    const auto accounts = server.database().select("SELECT id FROM userinfo WHERE id > 0 ORDER BY id;");
+    std::vector<int> ids;
+    ids.reserve(accounts.size());
+    for (const auto &account : accounts) ids.push_back(std::stoi(account.at("id")));
+    if (ids.empty()) {
+      spdlog::info("当前没有已注册账号，本次未发放称号。");
+      return;
+    }
+    if (!store.grant(ids, command.title.id)) {
+      spdlog::warn("称号 {} 未注册或不可发放，输入 title list 检查；本次未发放。", command.title.id);
+      return;
+    }
+    for (int id : ids) refreshTitleAccount(id);
+    spdlog::info("已向全部 {} 个已注册账号发放称号 {}；已有者不重复添加，离线账号下次登录读取。",
+                 ids.size(), command.title.id);
+    return;
+  }
   // Resolve every account before changing ownership, preventing partial batch grants.
   std::vector<int> ids;
   for (const auto &name : command.accounts) {
@@ -782,6 +801,51 @@ void Shell::titleCommand(StringList &list) {
   } catch (const std::exception &e) {
     spdlog::warn("{}", e.what());
   }
+}
+
+void Shell::deviceCommand(StringList &list) {
+  if (list.size() != 2 || list[0] != "info" || !Sqlite3::checkString(list[1])) {
+    spdlog::warn("用法：device info <已注册账号名>；只查看设备注册名额，不修改玩家记录。");
+    return;
+  }
+  const auto name = list[1];
+  asio::post(Server::instance().context(), [name] {
+    try {
+      auto &server = Server::instance();
+      auto &db = server.database();
+      const auto accounts = db.select(fmt::format("SELECT id FROM userinfo WHERE name='{}';", name));
+      if (accounts.size() != 1) {
+        spdlog::warn("账号 {} 不存在；请核对原注册账号名以及是否连接了正确的服务器。", name);
+        return;
+      }
+      const int id = std::stoi(accounts[0].at("id"));
+      const auto bindings = db.select(fmt::format("SELECT uuid FROM uuidinfo WHERE id={};", id));
+      if (bindings.empty()) {
+        spdlog::info("账号 {} 没有设备绑定记录，成功登录后会更新。", name);
+        return;
+      }
+      const auto uuid = bindings[0].at("uuid");
+      if (!Sqlite3::checkString(uuid)) throw std::invalid_argument("数据库中的设备标识无效。");
+      const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+      const auto counts = db.select(fmt::format(
+        "SELECT COUNT(DISTINCT u.id) AS total, "
+        "COUNT(DISTINCT CASE WHEN g.lastLoginTime > {} - 30 * 86400 THEN u.id END) AS active "
+        "FROM uuidinfo u INNER JOIN userinfo a ON a.id = u.id "
+        "LEFT JOIN usergameinfo g ON g.id = u.id WHERE u.uuid='{}' AND a.id > 0;", now, uuid));
+      const auto orphans = db.select(fmt::format(
+        "SELECT COUNT(*) AS orphan FROM uuidinfo u LEFT JOIN userinfo a ON a.id = u.id "
+        "WHERE u.uuid='{}' AND (a.id IS NULL OR u.id <= 0);", uuid));
+      if (counts.empty() || orphans.empty()) throw std::runtime_error("设备统计查询失败。");
+      spdlog::info("账号 {} 的设备 UUID：{}", name, uuid.empty() ? "<空>" : uuid);
+      spdlog::info("关联现存账号 {}；最近 30 天活跃 {}；单设备注册上限 {}；已删除账号的残留绑定 {}。",
+        counts[0].at("total"), counts[0].at("active"), server.config().maxPlayersPerDevice,
+        orphans[0].at("orphan"));
+      if (uuid.empty()) spdlog::warn("空设备标识可能使多人共用注册名额，请检查客户端设备标识来源。");
+    } catch (const std::exception &e) {
+      spdlog::error("设备名额诊断失败：{}", e.what());
+    }
+  });
 }
 
 void Shell::reloadConfCommand(StringList &) {
@@ -939,6 +1003,7 @@ Shell::Shell() {
     {"unmute", &Shell::unmuteCommand},
     {"whitelist", &Shell::whitelistCommand},
     {"title", &Shell::titleCommand},
+    {"device", &Shell::deviceCommand},
     {"reloadconf", &Shell::reloadConfCommand},
     {"r", &Shell::reloadConfCommand},
     {"resetpassword", &Shell::resetPasswordCommand},

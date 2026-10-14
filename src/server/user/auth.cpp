@@ -272,8 +272,9 @@ std::map<std::string, std::string> AuthManager::queryUserInfo(const std::string_
   // 只统计最近30天内活跃过的账号，避免历史死号占满设备名额
   auto sql_count_uuid = fmt::format(
     "SELECT COUNT(DISTINCT u.id) AS cnt FROM uuidinfo u "
+    "INNER JOIN userinfo a ON u.id = a.id "
     "INNER JOIN usergameinfo g ON u.id = g.id "
-    "WHERE u.uuid='{}' AND g.lastLoginTime > {} - 30 * 86400;",
+    "WHERE u.uuid='{}' AND a.id > 0 AND g.lastLoginTime > {} - 30 * 86400;",
     p_ptr->uuid, std::chrono::duration_cast<std::chrono::seconds>(
       std::chrono::system_clock::now().time_since_epoch()).count());
 
