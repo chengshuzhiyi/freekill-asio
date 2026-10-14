@@ -56,9 +56,45 @@ title revoke rem_supporter 玩家账号
    ```
 
    版本输出应包含 `v0.1.19`。构建依赖见仓库 README。`title_store_test.cpp` 是独立模块测试，不编入服务器主程序。
-3. 停止旧服务，将新的 `build/freekill-asio` 安装到原服务程序位置，从原服务工作目录启动；保留 `server/users.db`、原配置和已有 `server/titles.db`。首次启动会自动创建称号数据库表，不会自动创建样例或发放称号。
+3. 停止旧服务，将新的 `build/freekill-asio` 安装到原服务程序位置，从原服务工作目录启动；保留 `server/users.db`、原配置和已有 `server/titles.db`。首次启动会自动创建称号数据库表；安装启用的自动规则文件后会注册其中的正式定义，账号达标后发放。
 4. 发布匹配的客户端称号核心代码（`Fk`，以及项目中的 `packages/freekill-core/Fk`）和正式样式包 `packages/player_titles`。客户端重启加载更新。只有样式压缩包不能代替核心代码更新，也不能代替 asio 程序更新。
 5. 确认服务器 `disabledFeatures` 没有禁用 `PlayerTitles`。正式客户端/服务器保持 `consoleTitles: false`、`titleTestMode: false`，不复制 `test/player_titles` 的测试扩展或测试账号数据库到正式环境。
-6. 在 `fk-asio>` 中用 title add 注册实际要发放的称号，再用 title grant 发放给现有账号。测试玩家打开“个人信息 → 称号”装备，并发一条聊天消息验证。
+6. 手动称号在 `fk-asio>` 中用 title add 注册，再用 title grant 发放；自动称号将扩展包的 auto_rewards.json 部署到服务器，执行 title reload。测试玩家打开“个人信息 → 称号”装备，并发一条聊天消息验证。
 
 仅增加或发放称号不需要再次编译或重启服务器；新增 QML 样式需要更新客户端。临时修改正式数据库不再是日常管理方式。
+
+## 基于局数和对局时长的自动发放
+
+二创条件放在扩展包 `packages/player_titles/auto_rewards.json`，由服务器读取；服务器配置 `titleAutoRewardsFile` 可指定其他路径。打包 asio 不会自动安装客户端扩展包，因此部署时必须把该规则文件一并安装到游戏服务器。仅修改玩家电脑上的文件不能改变发放结果。
+
+```json
+{
+  "version": 1,
+  "enabled": true,
+  "titles": [
+    {
+      "id": "my_games_100",
+      "title": "百战老兵",
+      "style": "player_titles.gold",
+      "conditions": { "games": 100, "play_minutes": 600 },
+      "match": "all"
+    }
+  ]
+}
+```
+
+conditions.games 为跨模式累计有效局数；conditions.play_minutes 为累计对局分钟。可仅配置一种条件，或同时使用两种。match 默认为 all（全部满足）；any 为至少满足一种。阈值必须是正整数。全局/单条 enabled 均支持关闭发放，规则描述使用 description；没有配置任何条件、重复 ID、未知字段及非法样式代号会使本次加载失败。
+
+复用 users.db 中既有 pWinRateView 和 usergameinfo.totalGameTime，历史统计继续有效。局数沿用模式本身的胜率记分规则，时长沿用现有服务端对局计时；大厅在线时长不计入。两类统计口径独立，机器人/旁观者不计账号进度。玩家不能通过装备请求提交进度。
+
+```text
+title reload
+title rules
+title progress 玩家账号
+```
+
+新命令已加入 help/title help。reload 校验整个文件并在事务内更新称号定义，失败保留旧规则和旧定义；成功会检查在线账号并刷新显示。离线账号下次登录检查，对局结算也会检查。首次更新需要编译服务器，此后改规则无需再次编译。
+
+启用规则会自动注册其正式定义；新账号零进度不获赠称号，达标后仅发放一次且不自动装备。一次性领取/管理员撤销记录保存在 titles.db 的 automatic_title_awards，新表在启动时自动创建，无需手动迁移。管理员 revoke 后不会自动补回，需要恢复用 grant。移除或关闭规则不撤销已有称号；稳定 ID 不应随门槛修改而改变。
+
+扩展包现有四条默认规则可修改：10/100 局以及累计对局 60/600 分钟。正式 test_ 隔离和本地样式映射仍沿用原规则。

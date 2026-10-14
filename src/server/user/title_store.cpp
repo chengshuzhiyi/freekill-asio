@@ -77,6 +77,11 @@ TitleStore::TitleStore(const char *filename) {
         title_id TEXT NOT NULL,
         FOREIGN KEY (user_id, title_id) REFERENCES owned_titles(user_id, title_id) ON DELETE CASCADE
       );
+      CREATE TABLE IF NOT EXISTS automatic_title_awards (
+        user_id INTEGER NOT NULL CHECK (user_id > 0),
+        title_id TEXT NOT NULL REFERENCES title_catalog(id) ON DELETE CASCADE,
+        PRIMARY KEY (user_id, title_id)
+      );
     )");
   } catch (...) {
     sqlite3_close(db);
@@ -152,23 +157,82 @@ std::vector<AccountTitle> TitleStore::catalog() {
   return result;
 }
 
-bool TitleStore::upsertTitle(const AccountTitle &title) {
-  if (!validCode(title.id) || title.id.rfind("test_", 0) == 0 || !validCode(title.style)
-      || title.title.empty() || title.title.size() > 96
-      || std::any_of(title.title.begin(), title.title.end(), [](unsigned char c) {
+bool TitleStore::validTitle(const AccountTitle &title) {
+  return validCode(title.id) && title.id.rfind("test_", 0) != 0 && validCode(title.style)
+      && !title.title.empty() && title.title.size() <= 96
+      && !std::any_of(title.title.begin(), title.title.end(), [](unsigned char c) {
         return c < 0x20 || c == 0x7f;
+      });
+}
+
+bool TitleStore::upsertTitle(const AccountTitle &title) {
+  return upsertTitles({title});
+}
+
+bool TitleStore::upsertTitles(const std::vector<AccountTitle> &titles) {
+  if (std::any_of(titles.begin(), titles.end(), [](const AccountTitle &title) {
+        return !validTitle(title);
       })) return false;
   std::lock_guard<std::mutex> lock(mutex);
   // UPSERT preserves ownership and equipment; REPLACE would trigger cascading deletes.
-  Statement save(db, R"(
-    INSERT INTO title_catalog (id, title, style) VALUES (?, ?, ?)
-    ON CONFLICT (id) DO UPDATE SET title = excluded.title, style = excluded.style
-  )");
-  save.bind(1, title.id);
-  save.bind(2, title.title);
-  save.bind(3, title.style);
-  save.row();
+  execute(db, "BEGIN IMMEDIATE");
+  try {
+    for (const auto &title : titles) {
+      Statement save(db, R"(
+        INSERT INTO title_catalog (id, title, style) VALUES (?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET title = excluded.title, style = excluded.style
+      )");
+      save.bind(1, title.id);
+      save.bind(2, title.title);
+      save.bind(3, title.style);
+      save.row();
+    }
+    execute(db, "COMMIT");
+  } catch (...) {
+    sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+    throw;
+  }
   return true;
+}
+
+bool TitleStore::grantAutomatic(int userId, const std::string &titleId) {
+  if (userId <= 0 || !validCode(titleId) || titleId.rfind("test_", 0) == 0) return false;
+  std::lock_guard<std::mutex> lock(mutex);
+  execute(db, "BEGIN IMMEDIATE");
+  try {
+    {
+      Statement exists(db, "SELECT 1 FROM title_catalog WHERE id = ?");
+      exists.bind(1, titleId);
+      if (!exists.row()) {
+        execute(db, "ROLLBACK");
+        return false;
+      }
+    }
+    Statement claim(db, R"(
+      INSERT INTO automatic_title_awards (user_id, title_id) VALUES (?, ?)
+      ON CONFLICT (user_id, title_id) DO NOTHING
+    )");
+    claim.bind(1, userId);
+    claim.bind(2, titleId);
+    claim.row();
+    if (sqlite3_changes(db) == 0) {
+      execute(db, "COMMIT");
+      return false;
+    }
+    Statement owned(db, R"(
+      INSERT INTO owned_titles (user_id, title_id) VALUES (?, ?)
+      ON CONFLICT (user_id, title_id) DO NOTHING
+    )");
+    owned.bind(1, userId);
+    owned.bind(2, titleId);
+    owned.row();
+    const bool added = sqlite3_changes(db) != 0;
+    execute(db, "COMMIT");
+    return added;
+  } catch (...) {
+    sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+    throw;
+  }
 }
 
 bool TitleStore::grant(const std::vector<int> &userIds, const std::string &titleId) {
@@ -200,6 +264,16 @@ bool TitleStore::changeOwnership(const std::vector<int> &userIds, const std::str
       change.bind(1, userId);
       change.bind(2, titleId);
       change.row();
+      // An explicit admin revoke must not be undone by the next automatic check.
+      if (!granting) {
+        Statement suppress(db, R"(
+          INSERT INTO automatic_title_awards (user_id, title_id) VALUES (?, ?)
+          ON CONFLICT (user_id, title_id) DO NOTHING
+        )");
+        suppress.bind(1, userId);
+        suppress.bind(2, titleId);
+        suppress.row();
+      }
     }
     execute(db, "COMMIT");
     return true;

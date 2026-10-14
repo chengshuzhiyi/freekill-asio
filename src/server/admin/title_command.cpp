@@ -10,6 +10,12 @@ title add <id> <style> <text...>      新增称号；同 ID 更新文字/样式�
 title grant <id> <name>...           按账号名发放称号，可一次指定多个账号。
 title revoke <id> <name>...          撤销称号，已装备的该称号同时卸下；rm 是 revoke 的别名。
 title show <name>                   查看一个账号已拥有和已装备的称号。
+title reload                        从扩展包重载自动发放规则，并检查在线账号。
+title rules                         查看当前自动发放条件和启用状态。
+title progress <name>               查看账号累计有效局数与累计对局时长。
+自动规则默认文件：packages/player_titles/auto_rewards.json，可通过 titleAutoRewardsFile 配置路径。
+conditions.games 为累计有效局数，play_minutes 为累计对局分钟；match=all 全部满足，any 满足其一。
+每个账号同一称号自动发放一次；管理员撤销后不会自动补回，可用 title grant 恢复。
 示例：title add rem_supporter player_titles.gold 蕾姆守护者
 示例：title grant rem_supporter 玩家账号
 示例：title revoke rem_supporter 玩家账号
@@ -30,6 +36,10 @@ TitleAdminCommand parseTitleCommand(const std::vector<std::string> &arguments) {
   if (op == "help" && arguments.size() == 1) return result;
   if (op == "list" && arguments.size() == 1) {
     result.operation = Operation::List;
+  } else if (op == "reload" && arguments.size() == 1) {
+    result.operation = Operation::Reload;
+  } else if (op == "rules" && arguments.size() == 1) {
+    result.operation = Operation::Rules;
   } else if (op == "add" && arguments.size() >= 4) {
     result.operation = Operation::Add;
     result.title.id = arguments[1];
@@ -40,8 +50,8 @@ TitleAdminCommand parseTitleCommand(const std::vector<std::string> &arguments) {
     result.operation = op == "grant" ? Operation::Grant : Operation::Revoke;
     result.title.id = arguments[1];
     result.accounts.assign(arguments.begin() + 2, arguments.end());
-  } else if (op == "show" && arguments.size() == 2) {
-    result.operation = Operation::Show;
+  } else if ((op == "show" || op == "progress") && arguments.size() == 2) {
+    result.operation = op == "show" ? Operation::Show : Operation::Progress;
     result.accounts.push_back(arguments[1]);
   } else {
     throw std::invalid_argument("称号命令参数错误，输入 title help 查看用法。");

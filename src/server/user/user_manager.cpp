@@ -220,6 +220,7 @@ void UserManager::setupPlayer(ServerPlayer &player, bool all_info) {
     player.doNotify("SetServerSettings", toSend);
   }
 
+  Server::instance().checkTitleRewards(player.getId());
   player.sendTitleProfile();
   if (std::ranges::find(Server::instance().config().disabledFeatures, std::string_view("PlayerTitles"))
       == Server::instance().config().disabledFeatures.end()) {

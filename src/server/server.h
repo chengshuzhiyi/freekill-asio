@@ -15,6 +15,8 @@ class AdminHttpServer;
 class Sqlite3;
 class DbThread;
 class TitleStore;
+class TitleRewards;
+struct TitleProgress;
 
 struct ServerConfig {
   std::vector<std::string> banWords;
@@ -28,6 +30,7 @@ struct ServerConfig {
   bool enableWhitelist = false;
   int roomCountPerThread = 2000;
   int maxPlayersPerDevice = 1000;
+  std::string titleAutoRewardsFile = "packages/player_titles/auto_rewards.json";
 
   void loadConf(const char *json);
 
@@ -59,6 +62,10 @@ public:
   TaskManager &task_manager() const;
   Sqlite3 &database();
   TitleStore &titles();
+  TitleRewards &titleRewards();
+  TitleProgress titleProgress(int userId);
+  bool checkTitleRewards(int userId);
+  size_t reloadTitleRewards();
   DbThread &gameDatabase();  // gamedb的getter
   Shell &shell();
 
@@ -97,6 +104,7 @@ private:
 
   std::unique_ptr<Sqlite3> db;
   std::unique_ptr<TitleStore> m_titles;
+  std::unique_ptr<TitleRewards> m_titleRewards;
   std::unique_ptr<DbThread> gamedb;
   std::mutex transaction_mutex;
 

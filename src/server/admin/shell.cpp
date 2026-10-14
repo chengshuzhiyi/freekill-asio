@@ -7,6 +7,7 @@
 // #include "server/rpc-lua/rpc-lua.h"
 #include "server/server.h"
 #include "server/user/serverplayer.h"
+#include "server/user/title_rewards.h"
 #include "server/user/user_manager.h"
 #include "server/room/room_manager.h"
 #include "server/room/room.h"
@@ -686,6 +687,22 @@ void executeTitleCommand(const TitleAdminCommand &command) {
     spdlog::info("{}", titleCommandHelp());
     return;
   }
+  if (command.operation == Operation::Reload) {
+    server.reloadTitleRewards();
+    for (const auto &[userId, player] : server.user_manager().getPlayers()) {
+      server.checkTitleRewards(userId);
+      refreshTitleAccount(userId);
+    }
+    return;
+  }
+  if (command.operation == Operation::Rules) {
+    spdlog::info("自动称号：{}，规则文件：{}", server.titleRewards().enabled() ? "启用" : "关闭",
+                 server.config().titleAutoRewardsFile);
+    for (const auto &rule : server.titleRewards().rules())
+      spdlog::info("{} | {} | 条件组合 {} | games={} | play_minutes={}", rule.title.id,
+                   rule.title.title, rule.requireAll ? "all" : "any", rule.minGames, rule.minPlaySeconds / 60);
+    return;
+  }
   if (command.operation == Operation::List) {
     const auto catalog = store.catalog();
     if (catalog.empty()) spdlog::info("尚未注册正式称号，输入 title help 查看新增方法。");
@@ -723,6 +740,12 @@ void executeTitleCommand(const TitleAdminCommand &command) {
     int id = std::stoi(accounts[0].at("id"));
     if (id <= 0) throw std::runtime_error("账号 ID 无效。");
     ids.push_back(id);
+  }
+  if (command.operation == Operation::Progress) {
+    const auto progress = server.titleProgress(ids.at(0));
+    spdlog::info("账号 {}：累计有效 {} 局，累计对局 {} 秒（{} 分钟）。",
+                 command.accounts[0], progress.games, progress.playSeconds, progress.playSeconds / 60);
+    return;
   }
   if (command.operation == Operation::Show) {
     const auto profile = store.profile(ids.at(0));

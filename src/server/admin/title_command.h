@@ -4,7 +4,7 @@
 #include <string_view>
 
 struct TitleAdminCommand {
-  enum class Operation { Help, List, Add, Grant, Revoke, Show };
+  enum class Operation { Help, List, Add, Grant, Revoke, Show, Reload, Rules, Progress };
   Operation operation = Operation::Help;
   AccountTitle title;
   std::vector<std::string> accounts;

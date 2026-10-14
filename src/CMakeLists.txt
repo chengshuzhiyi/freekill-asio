@@ -19,6 +19,7 @@ set(freekill_SRCS
   "server/user/serverplayer.cpp"
   "server/user/user_manager.cpp"
   "server/user/title_store.cpp"
+  "server/user/title_rewards.cpp"
 
   "server/room/roombase.cpp"
   "server/room/lobby.cpp"

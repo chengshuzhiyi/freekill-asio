@@ -779,6 +779,12 @@ void Room::_gameOver() {
     auto pid = p->getId();
     if (pid <= 0) continue;
 
+    // All progress comes from the persisted server game statistics above.
+    if (server.checkTitleRewards(pid)) {
+      auto account = um.findPlayer(pid).lock();
+      if (account && account->isOnline()) account->sendTitleProfile();
+    }
+
     if (p->isRunned()) {
       addRunRate(p->getId(), mode);
     }
