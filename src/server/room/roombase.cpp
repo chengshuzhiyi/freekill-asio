@@ -7,6 +7,7 @@
 #include "server/room/room_manager.h"
 #include "server/user/user_manager.h"
 #include "server/user/serverplayer.h"
+#include "server/user/title_store.h"
 #include "network/client_socket.h"
 #include "core/c-wrapper.h"
 #include "core/util.h"
@@ -46,6 +47,16 @@ void RoomBase::chat(ServerPlayer &sender, const Packet &packet) {
   int type = mp.value("type", 1);
   std::string msg = mp.value("msg", "");
   auto senderId = sender.getId();
+  // Snapshot server-authoritative title metadata into chat/recording payloads.
+  try {
+    const auto title = server.titles().profile(senderId).equipped;
+    mp["title"] = title.title;
+    mp["titleStyle"] = title.style;
+  } catch (const std::exception &e) {
+    spdlog::error("Chat title lookup failed: {}", e.what());
+    mp["title"] = "";
+    mp["titleStyle"] = "";
+  }
 
   if (!server.checkBanWord(msg)) {
     return;
@@ -71,6 +82,8 @@ void RoomBase::chat(ServerPlayer &sender, const Packet &packet) {
       { "sender", senderId },
       { "userName", sender.getScreenName() },
       { "msg", msg },
+      { "title", mp["title"] },
+      { "titleStyle", mp["titleStyle"] },
     });
 
     for (auto &[pid, _] : lobby->getPlayers()) {
@@ -85,6 +98,8 @@ void RoomBase::chat(ServerPlayer &sender, const Packet &packet) {
       { "type", 2 },
       { "sender", senderId },
       { "msg", msg },
+      { "title", mp["title"] },
+      { "titleStyle", mp["titleStyle"] },
     });
     std::string payload(vec.begin(), vec.end());
 

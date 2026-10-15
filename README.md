@@ -96,6 +96,13 @@ fk-asio> install https://gitee.com/Qsgs-Fans/freekill-core
 
 然后如同普通的FreeKill服务器一样安装其他需要的包即可。
 
+称号管理
+-----------
+
+本地维护以 CNB 仓库 [Qsgs-Fans/freekill-asio](https://cnb.cool/Qsgs-Fans/freekill-asio) 为代码基线，称号系统已合入此版本。
+
+称号管理已集成到服务端控制台：输入 `help` 或 `title help` 查看注册、发放、撤销和查询命令。注册称号不自动发放，新账号没有默认称号；服务器保存样式代号，具体样式由客户端扩展包提供。操作和部署步骤见 [称号管理说明](docs/player-titles.md)。
+
 平台支持
 -----------
 

@@ -20,7 +20,7 @@ jobs:
         packages: curl
 
     - name: Run build script
-      run: curl -fsSL https://raw.githubusercontent.com/liking008/freekill-asio/refs/heads/master/distro/static-build/alpine-build.sh | sh
+      run: curl -fsSL https://cnb.cool/chenshuzhiyi/freekill-asio/-/git/raw/master/distro/static-build/alpine-build.sh | sh
       shell: alpine.sh --root {0}
 
     - name: Copy release zip

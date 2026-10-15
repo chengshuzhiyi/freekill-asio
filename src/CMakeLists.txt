@@ -18,6 +18,8 @@ set(freekill_SRCS
   "server/user/auth.cpp"
   "server/user/serverplayer.cpp"
   "server/user/user_manager.cpp"
+  "server/user/title_store.cpp"
+  "server/user/title_rewards.cpp"
 
   "server/room/roombase.cpp"
   "server/room/lobby.cpp"
@@ -34,18 +36,23 @@ set(freekill_SRCS
   "server/gamelogic/rpc-dispatchers.cpp"
 
   "server/admin/shell.cpp"
+  "server/admin/title_command.cpp"
   "server/admin/admin_service.cpp"
   "server/admin/admin_http.cpp"
 )
 
 target_precompile_headers(freekill-asio PRIVATE pch.h)
 target_sources(freekill-asio PRIVATE ${freekill_SRCS})
+set(FK_LOGGING_TARGET spdlog::spdlog)
+if(FK_STATIC_BUILD)
+  set(FK_LOGGING_TARGET spdlog::spdlog_header_only)
+endif()
 target_link_libraries(freekill-asio PRIVATE
   cbor
   sqlite3
   OpenSSL::Crypto
   git2
-  spdlog::spdlog
+  ${FK_LOGGING_TARGET}
   readline
   nlohmann_json::nlohmann_json
   ZLIB::ZLIB # -lz; zlib

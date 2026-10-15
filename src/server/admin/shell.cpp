@@ -2,10 +2,12 @@
 
 #include "server/admin/shell.h"
 #include "server/admin/admin_service.h"
+#include "server/admin/title_command.h"
 #include "core/packman.h"
 // #include "server/rpc-lua/rpc-lua.h"
 #include "server/server.h"
 #include "server/user/serverplayer.h"
+#include "server/user/title_rewards.h"
 #include "server/user/user_manager.h"
 #include "server/room/room_manager.h"
 #include "server/room/room.h"
@@ -76,8 +78,12 @@ void Shell::helpCommand(StringList &) {
   HELP_MSG("{}: Ban a player's chat by his <name> and <duration> (??m/??h/??d/??mo).", "tempmute");
   HELP_MSG("{}: Unban 1 or more players' chat by their <name>.", "unmute");
   HELP_MSG("{}: Add or remove names from whitelist.", "whitelist");
+  HELP_MSG("{}: Register, grant, revoke and inspect account titles.", "title");
+  HELP_MSG("{}: device info <name>; 查看设备关联账号及最近 30 天有效注册名额，只读。", "device");
   HELP_MSG("{}: reset <name>'s password to 1234.", "resetpassword/rp");
 
+  spdlog::info("");
+  spdlog::info("{}", titleCommandHelp());
   spdlog::info("");
   spdlog::info("===== Package commands =====");
   HELP_MSG("{}: Install a new package from <url>.", "install");
@@ -661,6 +667,187 @@ void Shell::whitelistCommand(StringList &list) {
   }
 }
 
+namespace {
+void refreshTitleAccount(int userId) {
+  try {
+    auto player = Server::instance().user_manager().findPlayer(userId).lock();
+    if (player && player->isOnline()) {
+      player->sendTitleProfile();
+      player->publishTitle();
+    }
+  } catch (const std::exception &e) {
+    spdlog::warn("称号已保存，但账号 {} 的在线刷新失败，重连可重新读取：{}", userId, e.what());
+  }
+}
+
+void executeTitleCommand(const TitleAdminCommand &command) {
+  using Operation = TitleAdminCommand::Operation;
+  auto &server = Server::instance();
+  auto &store = server.titles();
+  if (command.operation == Operation::Help) {
+    spdlog::info("{}", titleCommandHelp());
+    return;
+  }
+  if (command.operation == Operation::Reload) {
+    server.reloadTitleRewards();
+    for (const auto &[userId, player] : server.user_manager().getPlayers()) {
+      server.checkTitleRewards(userId);
+      refreshTitleAccount(userId);
+    }
+    return;
+  }
+  if (command.operation == Operation::Rules) {
+    spdlog::info("自动称号：{}，规则文件：{}", server.titleRewards().enabled() ? "启用" : "关闭",
+                 server.config().titleAutoRewardsFile);
+    for (const auto &rule : server.titleRewards().rules())
+      spdlog::info("{} | {} | 条件组合 {} | games={} | play_minutes={}", rule.title.id,
+                   rule.title.title, rule.requireAll ? "all" : "any", rule.minGames, rule.minPlaySeconds / 60);
+    return;
+  }
+  if (command.operation == Operation::List) {
+    const auto catalog = store.catalog();
+    if (catalog.empty()) spdlog::info("尚未注册正式称号，输入 title help 查看新增方法。");
+    for (const auto &title : catalog)
+      spdlog::info("{} | {} | {}", title.id, title.title, title.style);
+    return;
+  }
+  if (command.operation == Operation::Add) {
+    if (!store.upsertTitle(command.title)) {
+      spdlog::warn("称号保存失败：检查 ID、样式代号和文字长度；正式称号不能使用 test_ 前缀。");
+      return;
+    }
+    spdlog::info("已保存称号 {} | {} | {}；注册不会自动发放。",
+                 command.title.id, command.title.title, command.title.style);
+    for (const auto &[userId, player] : server.user_manager().getPlayers()) {
+      const auto profile = store.profile(userId);
+      if (std::ranges::any_of(profile.owned, [&](const AccountTitle &title) {
+            return title.id == command.title.id;
+          })) refreshTitleAccount(userId);
+    }
+    return;
+  }
+  if (command.operation == Operation::GrantAll) {
+    const auto accounts = server.database().select("SELECT id FROM userinfo WHERE id > 0 ORDER BY id;");
+    std::vector<int> ids;
+    ids.reserve(accounts.size());
+    for (const auto &account : accounts) ids.push_back(std::stoi(account.at("id")));
+    if (ids.empty()) {
+      spdlog::info("当前没有已注册账号，本次未发放称号。");
+      return;
+    }
+    if (!store.grant(ids, command.title.id)) {
+      spdlog::warn("称号 {} 未注册或不可发放，输入 title list 检查；本次未发放。", command.title.id);
+      return;
+    }
+    for (int id : ids) refreshTitleAccount(id);
+    spdlog::info("已向全部 {} 个已注册账号发放称号 {}；已有者不重复添加，离线账号下次登录读取。",
+                 ids.size(), command.title.id);
+    return;
+  }
+  // Resolve every account before changing ownership, preventing partial batch grants.
+  std::vector<int> ids;
+  for (const auto &name : command.accounts) {
+    if (!Sqlite3::checkString(name)) {
+      spdlog::warn("无效账号名 {}；本次未修改任何账号的称号。", name);
+      return;
+    }
+    auto accounts = server.database().select(fmt::format("SELECT id FROM userinfo WHERE name='{}';", name));
+    if (accounts.size() != 1) {
+      spdlog::warn("账号 {} 不存在；本次未修改任何账号的称号。", name);
+      return;
+    }
+    int id = std::stoi(accounts[0].at("id"));
+    if (id <= 0) throw std::runtime_error("账号 ID 无效。");
+    ids.push_back(id);
+  }
+  if (command.operation == Operation::Progress) {
+    const auto progress = server.titleProgress(ids.at(0));
+    spdlog::info("账号 {}：累计有效 {} 局，累计对局 {} 秒（{} 分钟）。",
+                 command.accounts[0], progress.games, progress.playSeconds, progress.playSeconds / 60);
+    return;
+  }
+  if (command.operation == Operation::Show) {
+    const auto profile = store.profile(ids.at(0));
+    spdlog::info("账号 {} 已拥有 {} 个称号，已装备：{}", command.accounts[0], profile.owned.size(),
+                 profile.equipped.id.empty() ? "无" : profile.equipped.id);
+    for (const auto &title : profile.owned)
+      spdlog::info("{} | {} | {}", title.id, title.title, title.style);
+    return;
+  }
+  const bool granting = command.operation == Operation::Grant;
+  bool ok = granting ? store.grant(ids, command.title.id) : store.revoke(ids, command.title.id);
+  if (!ok) {
+    spdlog::warn("称号 {} 未注册或不可管理；先用 title list/title add 检查。", command.title.id);
+    return;
+  }
+  for (size_t i = 0; i < ids.size(); ++i) {
+    spdlog::info("已{}称号 {}：{}", granting ? "发放" : "撤销", command.title.id, command.accounts[i]);
+    refreshTitleAccount(ids[i]);
+  }
+}
+}
+
+void Shell::titleCommand(StringList &list) {
+  try {
+    auto command = parseTitleCommand(list);
+    // Run on the server context so account lookup and notifications follow login/logout.
+    asio::post(Server::instance().context(), [command = std::move(command)] {
+      try {
+        executeTitleCommand(command);
+      } catch (const std::exception &e) {
+        spdlog::error("称号命令执行失败：{}", e.what());
+      }
+    });
+  } catch (const std::exception &e) {
+    spdlog::warn("{}", e.what());
+  }
+}
+
+void Shell::deviceCommand(StringList &list) {
+  if (list.size() != 2 || list[0] != "info" || !Sqlite3::checkString(list[1])) {
+    spdlog::warn("用法：device info <已注册账号名>；只查看设备注册名额，不修改玩家记录。");
+    return;
+  }
+  const auto name = list[1];
+  asio::post(Server::instance().context(), [name] {
+    try {
+      auto &server = Server::instance();
+      auto &db = server.database();
+      const auto accounts = db.select(fmt::format("SELECT id FROM userinfo WHERE name='{}';", name));
+      if (accounts.size() != 1) {
+        spdlog::warn("账号 {} 不存在；请核对原注册账号名以及是否连接了正确的服务器。", name);
+        return;
+      }
+      const int id = std::stoi(accounts[0].at("id"));
+      const auto bindings = db.select(fmt::format("SELECT uuid FROM uuidinfo WHERE id={};", id));
+      if (bindings.empty()) {
+        spdlog::info("账号 {} 没有设备绑定记录，成功登录后会更新。", name);
+        return;
+      }
+      const auto uuid = bindings[0].at("uuid");
+      if (!Sqlite3::checkString(uuid)) throw std::invalid_argument("数据库中的设备标识无效。");
+      const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+      const auto counts = db.select(fmt::format(
+        "SELECT COUNT(DISTINCT u.id) AS total, "
+        "COUNT(DISTINCT CASE WHEN g.lastLoginTime > {} - 30 * 86400 THEN u.id END) AS active "
+        "FROM uuidinfo u INNER JOIN userinfo a ON a.id = u.id "
+        "LEFT JOIN usergameinfo g ON g.id = u.id WHERE u.uuid='{}' AND a.id > 0;", now, uuid));
+      const auto orphans = db.select(fmt::format(
+        "SELECT COUNT(*) AS orphan FROM uuidinfo u LEFT JOIN userinfo a ON a.id = u.id "
+        "WHERE u.uuid='{}' AND (a.id IS NULL OR u.id <= 0);", uuid));
+      if (counts.empty() || orphans.empty()) throw std::runtime_error("设备统计查询失败。");
+      spdlog::info("账号 {} 的设备 UUID：{}", name, uuid.empty() ? "<空>" : uuid);
+      spdlog::info("关联现存账号 {}；最近 30 天活跃 {}；单设备注册上限 {}；已删除账号的残留绑定 {}。",
+        counts[0].at("total"), counts[0].at("active"), server.config().maxPlayersPerDevice,
+        orphans[0].at("orphan"));
+      if (uuid.empty()) spdlog::warn("空设备标识可能使多人共用注册名额，请检查客户端设备标识来源。");
+    } catch (const std::exception &e) {
+      spdlog::error("设备名额诊断失败：{}", e.what());
+    }
+  });
+}
+
 void Shell::reloadConfCommand(StringList &) {
   Server::instance().reloadConfig();
   spdlog::info("Reloaded server config file.");
@@ -815,6 +1002,8 @@ Shell::Shell() {
     {"tempmute", &Shell::tempmuteCommand},
     {"unmute", &Shell::unmuteCommand},
     {"whitelist", &Shell::whitelistCommand},
+    {"title", &Shell::titleCommand},
+    {"device", &Shell::deviceCommand},
     {"reloadconf", &Shell::reloadConfCommand},
     {"r", &Shell::reloadConfCommand},
     {"resetpassword", &Shell::resetPasswordCommand},

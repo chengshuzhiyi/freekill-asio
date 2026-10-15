@@ -45,6 +45,8 @@ private:
   void tempmuteCommand(StringList &);
   void unmuteCommand(StringList &);
   void whitelistCommand(StringList &);
+  void titleCommand(StringList &);
+  void deviceCommand(StringList &);
   void reloadConfCommand(StringList &);
   void resetPasswordCommand(StringList &);
   void statCommand(StringList &);

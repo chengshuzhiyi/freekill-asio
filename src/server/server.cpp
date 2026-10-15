@@ -5,6 +5,8 @@
 #include "server/room/room.h"
 #include "server/room/lobby.h"
 #include "server/user/user_manager.h"
+#include "server/user/title_store.h"
+#include "server/user/title_rewards.h"
 #include "server/user/auth.h"
 #include "server/user/serverplayer.h"
 #include "network/server_socket.h"
@@ -50,8 +52,15 @@ Server::Server() : m_socket { nullptr } {
   m_task_manager = std::make_unique<TaskManager>();
 
   db = std::make_unique<Sqlite3>();
+  m_titles = std::make_unique<TitleStore>("./server/titles.db");
+  m_titleRewards = std::make_unique<TitleRewards>(*m_titles);
 
   reloadConfig();
+  try {
+    reloadTitleRewards();
+  } catch (const std::exception &e) {
+    spdlog::warn("自动称号规则未启用，手动称号仍可用：{}", e.what());
+  }
   refreshMd5();
 
   using namespace std::chrono;
@@ -143,6 +152,43 @@ void Server::destroy() {
 
 auto Server::context() -> decltype(*main_io_ctx) {
   return *main_io_ctx;
+}
+
+TitleStore &Server::titles() { return *m_titles; }
+TitleRewards &Server::titleRewards() { return *m_titleRewards; }
+
+TitleProgress Server::titleProgress(int userId) {
+  TitleProgress progress;
+  if (userId <= 0) return progress;
+  const auto games = database().select(fmt::format(
+    "SELECT COALESCE(SUM(total), 0) AS games FROM pWinRateView WHERE id = {};", userId));
+  const auto seconds = database().select(fmt::format(
+    "SELECT COALESCE(totalGameTime, 0) AS seconds FROM usergameinfo WHERE id = {};", userId));
+  if (!games.empty()) progress.games = std::max<int64_t>(0, std::stoll(games[0].at("games")));
+  if (!seconds.empty()) progress.playSeconds = std::max<int64_t>(0, std::stoll(seconds[0].at("seconds")));
+  return progress;
+}
+
+size_t Server::reloadTitleRewards() {
+  const auto count = m_titleRewards->loadFile(config().titleAutoRewardsFile);
+  spdlog::info("已加载 {} 条自动称号规则，状态：{}，文件：{}", count,
+               m_titleRewards->enabled() ? "启用" : "关闭", config().titleAutoRewardsFile);
+  return count;
+}
+
+bool Server::checkTitleRewards(int userId) {
+  if (userId <= 0 || !m_titleRewards->enabled()
+      || std::ranges::find(config().disabledFeatures, std::string_view("PlayerTitles"))
+        != config().disabledFeatures.end()) return false;
+  try {
+    const auto granted = m_titleRewards->evaluate(userId, titleProgress(userId));
+    for (const auto &title : granted)
+      spdlog::info("自动发放称号 {} | {}，账号 ID {}", title.id, title.title, userId);
+    return !granted.empty();
+  } catch (const std::exception &e) {
+    spdlog::warn("账号 {} 的自动称号检查失败，下次登录或结算重试：{}", userId, e.what());
+    return false;
+  }
 }
 
 UserManager &Server::user_manager() const {
@@ -250,6 +296,7 @@ void ServerConfig::loadConf(const char* jsonStr) {
   roomCountPerThread  = root.value("roomCountPerThread", roomCountPerThread);
   maxPlayersPerDevice = root.value("maxPlayersPerDevice", maxPlayersPerDevice);
   enableWhitelist     = root.value("enableWhitelist", enableWhitelist);
+  titleAutoRewardsFile = root.value("titleAutoRewardsFile", titleAutoRewardsFile);
 
   // 兼容一下之前的配置信息
   if (root.value("enableBots", true) == false &&

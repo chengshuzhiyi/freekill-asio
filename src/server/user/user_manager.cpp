@@ -2,6 +2,7 @@
 
 #include "server/user/user_manager.h"
 #include "server/user/serverplayer.h"
+#include "server/user/title_store.h"
 #include "server/user/auth.h"
 #include "server/server.h"
 #include "server/room/room_manager.h"
@@ -200,6 +201,7 @@ void UserManager::setupPlayer(ServerPlayer &player, bool all_info) {
     static const std::vector<std::string> supportedFeatures = {
       "AddRobot",           // 自古可以加机器人
       "ChangeRoom",         // v0.1.1: 房间配置修改功能
+      "PlayerTitles",       // Server-owned titles and local extension styles
     };
     auto enabledFeaturesView = supportedFeatures
       | std::views::filter([&](const std::string& f) {
@@ -216,6 +218,26 @@ void UserManager::setupPlayer(ServerPlayer &player, bool all_info) {
     std::string toSend(bin.begin(), bin.end());
 
     player.doNotify("SetServerSettings", toSend);
+  }
+
+  Server::instance().checkTitleRewards(player.getId());
+  player.sendTitleProfile();
+  if (std::ranges::find(Server::instance().config().disabledFeatures, std::string_view("PlayerTitles"))
+      == Server::instance().config().disabledFeatures.end()) {
+    try {
+      json snapshot = json::array();
+      for (const auto &[_, other] : getPlayers()) {
+        if (other->getId() <= 0 || !other->isOnline()) continue;
+        const auto title = Server::instance().titles().profile(other->getId()).equipped;
+        snapshot.push_back({{"playerId", other->getId()}, {"id", title.id},
+                            {"title", title.title}, {"style", title.style}});
+      }
+      auto data = json::to_cbor(snapshot);
+      player.doNotify("PlayerTitlesSnapshot", std::string(data.begin(), data.end()));
+      player.publishTitle();
+    } catch (const std::exception &e) {
+      spdlog::error("Title snapshot failed: {}", e.what());
+    }
   }
 }
 
