@@ -16,10 +16,10 @@ download_github_tarball() {
   echo "[+] 下载 ${owner}/${repo} (${branch})"
   cd "$ROOT_DIR"
   for attempt in 1 2 3; do
-    if wget -q --timeout=30 --tries=3 -O "${repo}.tar.gz" "$url" 2>/dev/null; then
-      tar xf "${repo}.tar.gz"
+    if wget -q --timeout=30 --tries=3 -O "${repo}.tar.gz" "$url"; then
+      mkdir -p "$dest"
+      tar xf "${repo}.tar.gz" --strip-components=1 -C "$dest"
       rm "${repo}.tar.gz"
-      mv "${repo}-${branch}" "$dest"
       return 0
     fi
     echo "[*] 下载失败，第 ${attempt} 次重试..."
