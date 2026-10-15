@@ -10,6 +10,25 @@ NPROC=$(nproc || echo 4)
 
 echo '[+] 设置构建环境'
 
+download_github_tarball() {
+  owner="$1"; repo="$2"; branch="$3"; dest="$4"
+  url="https://github.com/${owner}/${repo}/archive/refs/heads/${branch}.tar.gz"
+  echo "[+] 下载 ${owner}/${repo} (${branch})"
+  cd "$ROOT_DIR"
+  for attempt in 1 2 3; do
+    if wget -q --timeout=30 --tries=3 -O "${repo}.tar.gz" "$url" 2>/dev/null; then
+      tar xf "${repo}.tar.gz"
+      rm "${repo}.tar.gz"
+      mv "${repo}-${branch}" "$dest"
+      return 0
+    fi
+    echo "[*] 下载失败，第 ${attempt} 次重试..."
+    sleep 2
+  done
+  echo "[x] 无法下载 ${owner}/${repo}，请检查网络或镜像"
+  return 1
+}
+
 # -------------------------------
 # 安装系统依赖
 # -------------------------------
@@ -17,15 +36,13 @@ echo '[+] 安装系统依赖'
 apk add git vim cmake build-base ca-certificates \
   sqlite-dev readline-dev nlohmann-json spdlog-dev boost-dev openssl-dev \
   readline-static ncurses-static sqlite-static \
-  openssl-libs-static zlib-static
+  openssl-libs-static zlib-static wget
 
 # -------------------------------
 # 编译安装 libgit2（静态库）
 # -------------------------------
 if [ ! -d "$ROOT_DIR/libgit2" ]; then
-  echo '[+] 克隆 libgit2'
-  cd "$ROOT_DIR"
-  git clone https://github.com/libgit2/libgit2.git --depth 1 "$ROOT_DIR/libgit2"
+  download_github_tarball libgit2 libgit2 master "$ROOT_DIR/libgit2"
 fi
 
 if [ ! -f "$ROOT_DIR/libgit2/build/libgit2.a" ]; then
@@ -44,9 +61,7 @@ fi
 # 编译安装 libcbor（静态库）
 # -------------------------------
 if [ ! -d "$ROOT_DIR/libcbor" ]; then
-  echo '[+] 克隆 libcbor'
-  cd "$ROOT_DIR"
-  git clone https://github.com/PJK/libcbor.git
+  download_github_tarball PJK libcbor master "$ROOT_DIR/libcbor"
 fi
 
 if [ ! -f "$ROOT_DIR/libcbor/build/src/libcbor.a" ]; then
@@ -89,9 +104,7 @@ fi
 # -------------------------------
 LUASOCKET_DIR="$LUA_DIR/luasocket"
 if [ ! -d "$LUASOCKET_DIR" ]; then
-  echo '[+] 克隆 luasocket'
-  cd "$LUA_DIR"
-  git clone https://github.com/lunarmodules/luasocket
+  download_github_tarball lunarmodules luasocket master "$LUASOCKET_DIR"
 fi
 
 SOCKET_A="$LUASOCKET_DIR/src/socket.a"
@@ -113,7 +126,7 @@ mime.a: $(MIME_OBJS)
 EOF
 
   make LUAV=5.4 clean
-  make LUAV=5.4 -j$NRPOC
+  make LUAV=5.4 -j$NPROC
   cd "$LUA_DIR"
 else
   echo '[*] luasocket 已编译，跳过...'
@@ -125,9 +138,7 @@ fi
 LFS_DIR="$LUA_DIR/luafilesystem"
 LFS_A="$LFS_DIR/src/lfs.a"
 if [ ! -d "$LFS_DIR" ]; then
-  echo '[+] 克隆 luafilesystem'
-  cd "$LUA_DIR"
-  git clone https://github.com/lunarmodules/luafilesystem
+  download_github_tarball lunarmodules luafilesystem master "$LFS_DIR"
 fi
 
 if [ ! -f "$LFS_A" ]; then
@@ -186,15 +197,15 @@ if [ ! -d "$ROOT_DIR/freekill-asio" ]; then
   git clone https://cnb.cool/chenshuzhiyi/freekill-asio
 else
   echo '[+] 更新 freekill-asio'
-  cd "$ROOT_DIR"/freekill-asio
+  cd "$ROOT_DIR/freekill-asio"
   git pull
 fi
 
 echo '[+] 静态编译 freekill-asio'
 cd "$ROOT_DIR/freekill-asio"
 mkdir -p build && cd build
-cmake .. --toolchain=../distro/static-build/alpine_static.cmake 2&>/dev/null || true
-cmake .. --toolchain=../distro/static-build/alpine_static.cmake || true
+cmake .. --toolchain=../distro/static-build/alpine_static.cmake >/dev/null 2>&1 || true
+cmake .. --toolchain=../distro/static-build/alpine_static.cmake
 make -j$NPROC
 cd "$ROOT_DIR"
 
