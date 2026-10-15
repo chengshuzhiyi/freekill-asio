@@ -8,7 +8,8 @@ $:
           name: build
           script: |
             apk add --no-cache git
-            git fetch --tags
+            git fetch --unshallow 2>/dev/null || true
+            git fetch --tags --force
             mkdir -p /root
             cp -r . /root/freekill-asio
             sh /root/freekill-asio/distro/static-build/alpine-build.sh
@@ -19,18 +20,38 @@ $:
             echo "Release tag: $CURRENT_TAG"
             cp /root/freekill-asio-static.tar.gz ./freekill-asio-static-${CURRENT_TAG}-amd64.tar.gz
             ls -la ./freekill-asio-static-*-amd64.tar.gz
-        - &s_upload
-          name: upload-artifact
-          image: cnbcool/attachments:latest
-          settings:
-            attachments:
-              - ./freekill-asio-static-*-amd64.tar.gz
+        - &s_changelog
+          name: extract-changelog
+          script: |
+            CURRENT_TAG="${RELEASE_TAG:-$CNB_BRANCH}"
+            git fetch --tags --force
+            PREV_TAG=$(git tag --sort=-creatordate | awk -v cur="$CURRENT_TAG" '$0==cur{found=1;next} found{print;exit}')
+            echo "Current tag: $CURRENT_TAG, Previous tag: ${PREV_TAG:-<first>}"
+            if [ -f CHANGELOG.md ] && grep -Fxq "$CURRENT_TAG" CHANGELOG.md; then
+              START=$(grep -Fxn "$CURRENT_TAG" CHANGELOG.md | head -1 | cut -d: -f1)
+              if [ -n "$PREV_TAG" ] && grep -Fxq "$PREV_TAG" CHANGELOG.md; then
+                END=$(grep -Fxn "$PREV_TAG" CHANGELOG.md | head -1 | cut -d: -f1)
+                sed -n "${START},$((END-1))p" CHANGELOG.md > .release_desc.md
+              else
+                sed -n "${START},\$p" CHANGELOG.md > .release_desc.md
+              fi
+              echo "Changelog: $(wc -l < .release_desc.md) lines"
+            else
+              cp CHANGELOG.md .release_desc.md
+              echo "Tag $CURRENT_TAG not found in CHANGELOG.md, using full file"
+            fi
         - name: create-release
           type: git:release
           options:
             title: ${CNB_BRANCH}
-            descriptionFromFile: CHANGELOG.md
+            descriptionFromFile: .release_desc.md
             latest: true
+        - name: upload-release-attachment
+          image: cnbcool/attachments:latest
+          settings:
+            tag: ${CNB_BRANCH}
+            attachments:
+              - ./freekill-asio-static-*-amd64.tar.gz
 
   web_trigger_build_release:
     - name: rebuild-amd64 (manual)
@@ -39,12 +60,19 @@ $:
       stages:
         - *s_build
         - *s_rename
-        - *s_upload
+        - *s_changelog
         - name: create-release
           if: test "$CREATE_RELEASE" = "true" && test -n "$RELEASE_TAG"
           type: git:release
           options:
             tag: ${RELEASE_TAG}
             title: ${RELEASE_TAG}
-            descriptionFromFile: CHANGELOG.md
+            descriptionFromFile: .release_desc.md
             latest: true
+        - name: upload-release-attachment
+          if: test "$CREATE_RELEASE" = "true" && test -n "$RELEASE_TAG"
+          image: cnbcool/attachments:latest
+          settings:
+            tag: ${RELEASE_TAG}
+            attachments:
+              - ./freekill-asio-static-*-amd64.tar.gz
