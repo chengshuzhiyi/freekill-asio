@@ -7,6 +7,7 @@
 // #include "server/rpc-lua/rpc-lua.h"
 #include "server/server.h"
 #include "server/user/serverplayer.h"
+#include "server/user/account_ban.h"
 #include "server/user/title_rewards.h"
 #include "server/user/user_manager.h"
 #include "server/room/room_manager.h"
@@ -56,7 +57,7 @@ void Shell::helpCommand(StringList &) {
 
   spdlog::info("");
   spdlog::info("===== Account commands =====");
-  HELP_MSG("{}: Ban 1 or more accounts, IP, UUID by their <name>.", "ban");
+  HELP_MSG("{}: ban <name> [reason...]; ban --batch <name>... (accounts only).", "ban");
   HELP_MSG("{}: Unban 1 or more accounts by their <name>.", "unban");
   HELP_MSG(
       "{}: Ban 1 or more IP address. "
@@ -74,7 +75,7 @@ void Shell::helpCommand(StringList &) {
       "{}: Unban 1 or more UUID. "
       "At least 1 <name> required.",
       "unbanuuid");
-  HELP_MSG("{}: Ban an accounts by his <name> and <duration> (??m/??h/??d/??mo).", "tempban");
+  HELP_MSG("{}: tempban <name> <duration> [reason...] (??m/??h/??d/??mo).", "tempban");
   HELP_MSG("{}: Ban a player's chat by his <name> and <duration> (??m/??h/??d/??mo).", "tempmute");
   HELP_MSG("{}: Unban 1 or more players' chat by their <name>.", "unmute");
   HELP_MSG("{}: Add or remove names from whitelist.", "whitelist");
@@ -300,7 +301,8 @@ void Shell::msgRoomCommand(StringList &list) {
   room->broadcast("ServerMessage", msg);
 }
 
-static void banAccount(Sqlite3 &db, const std::string_view &name, bool banned) {
+static void banAccount(Sqlite3 &db, const std::string_view &name, bool banned,
+                       const std::string &reason = "") {
   if (!Sqlite3::checkString(name))
     return;
   static constexpr const char *sql_find =
@@ -310,8 +312,13 @@ static void banAccount(Sqlite3 &db, const std::string_view &name, bool banned) {
     return;
   auto obj = result[0];
   int id = atoi(obj["id"].c_str());
-  db.exec(fmt::format("UPDATE userinfo SET banned={} WHERE id={};",
-                  banned ? 1 : 0, id));
+  try {
+    if (banned) setAccountBan(db, id, reason);
+    else clearAccountBan(db, id);
+  } catch (const std::exception &e) {
+    spdlog::error("Cannot update ban for {}: {}", name, e.what());
+    return;
+  }
 
   if (banned) {
     auto p = Server::instance().user_manager().findPlayer(id).lock();
@@ -325,16 +332,23 @@ static void banAccount(Sqlite3 &db, const std::string_view &name, bool banned) {
 }
 
 void Shell::banCommand(StringList &list) {
-  if (list.empty()) {
-    spdlog::warn("The 'ban' command needs at least 1 <name>.");
+  if (list.empty() || (list[0] == "--batch" && list.size() == 1)) {
+    spdlog::warn("usage: ban <name> [reason...]; ban --batch <name>...");
     return;
   }
 
   auto &db = Server::instance().database();
 
-  for (auto &name : list) {
-    banAccount(db, name, true);
+  if (list[0] == "--batch") {
+    for (size_t i = 1; i < list.size(); ++i) banAccount(db, list[i], true);
+    return;
   }
+  std::string reason;
+  for (size_t i = 1; i < list.size(); ++i) {
+    if (!reason.empty()) reason += ' ';
+    reason += list[i];
+  }
+  banAccount(db, list[0], true, reason);
 }
 
 void Shell::unbanCommand(StringList &list) {
@@ -464,49 +478,23 @@ void Shell::unbanUuidCommand(StringList &list) {
 }
 
 void Shell::tempbanCommand(StringList &list) {
-  if (list.size() != 2) {
-    spdlog::warn("usage: tempban <name> <duration>");
+  if (list.size() < 2) {
+    spdlog::warn("usage: tempban <name> <duration> [reason...]");
     return;
   }
 
   auto &db = Server::instance().database();
   auto name = list[0];
-  auto duration_str = list[1];
-  static const char *invalid_dur = "Invalid duration value. "
-    "Possible choices: ??m (minute), ??h (hour), ??d (day) and ??mo (month, 30 days).";
-  size_t pos;
-  long value;
+  int64_t duration_seconds;
   try {
-    value = std::stol(duration_str, &pos);
-  } catch (const std::exception& e) {
-    spdlog::warn(invalid_dur);
-    return;
-  }
-
-  if (value < 0) {
-    spdlog::warn(invalid_dur);
+    duration_seconds = accountBanDuration(list[1]);
+  } catch (const std::exception &e) {
+    spdlog::warn("{}", e.what());
     return;
   }
 
   using namespace std::chrono;
-  std::string unit = duration_str.substr(pos);
-
-  seconds duration;
-
-  if (unit == "m") {
-    duration = value * 60s;
-  } else if (unit == "h") {
-    duration = value * 3600s;
-  } else if (unit == "d") {
-    duration = value * 86400s;
-  } else if (unit == "mo") {
-    duration = value * 2592000s;
-  } else {
-    spdlog::warn(invalid_dur);
-    return;
-  }
-
-  auto end_tp = system_clock::now() + duration;
+  auto end_tp = system_clock::now() + seconds(duration_seconds);
   auto expireTimestamp = duration_cast<seconds>(end_tp.time_since_epoch()).count();
 
   if (!Sqlite3::checkString(name))
@@ -520,9 +508,17 @@ void Shell::tempbanCommand(StringList &list) {
 
   auto obj = result[0];
   int id = atoi(obj["id"].c_str());
-  db.exec(fmt::format("UPDATE userinfo SET banned=1 WHERE id={};", id));
-  db.exec(fmt::format(
-    "REPLACE INTO tempban (uid, expireAt) VALUES ({}, {});", id, expireTimestamp));
+  std::string reason;
+  for (size_t i = 2; i < list.size(); ++i) {
+    if (!reason.empty()) reason += ' ';
+    reason += list[i];
+  }
+  try {
+    setAccountBan(db, id, reason, expireTimestamp);
+  } catch (const std::exception &e) {
+    spdlog::error("Cannot update ban for {}: {}", name, e.what());
+    return;
+  }
 
   auto p = Server::instance().user_manager().findPlayer(id).lock();
   if (p) {

@@ -3,6 +3,7 @@
 #include "core/c-wrapper.h"
 #include "core/packman.h"
 #include "server/user/auth.h"
+#include "server/user/account_ban.h"
 #include "server/user/user_manager.h"
 #include "server/user/serverplayer.h"
 #include "server/server.h"
@@ -356,14 +357,7 @@ std::string AuthManager::getBanExpire(std::map<std::string, std::string> &info) 
   auto tp = system_clock::time_point(seconds(expire));
 
   if (tp <= system_clock::now()) {
-    db.exec(fmt::format(
-      "DELETE FROM tempban WHERE uid={};",
-      info["id"]
-    ));
-    db.exec(fmt::format(
-      "UPDATE userinfo SET banned=0 WHERE id={};",
-      info["id"]
-    ));
+    clearAccountBan(db, std::stoi(info["id"]));
     return "expired";
   }
 
@@ -439,16 +433,17 @@ std::map<std::string, std::string> AuthManager::checkPassword() {
 
   // check ban account
   if (obj["banned"] != "0") {
-    auto expiry = getBanExpire(obj);
-    if (expiry == "expired") {
-      // 无事发生
-    } else if (expiry == "forever") {
+    try {
+      auto expiry = getBanExpire(obj);
+      if (expiry != "expired") {
+        passed = false;
+        error_msg = accountBanError(server.database(), std::stoi(obj["id"]), expiry);
+        goto FAIL;
+      }
+    } catch (const std::exception &e) {
+      spdlog::error("Cannot check ban for uid {}: {}", obj["id"], e.what());
       passed = false;
-      error_msg = "you have been banned!";
-      goto FAIL;
-    } else {
-      passed = false;
-      error_msg = fmt::format("[\"you have been banned! expire at %1\", \"{}\"]", expiry);
+      error_msg = "暂时无法校验账号封禁状态，请稍后重试。";
       goto FAIL;
     }
   }

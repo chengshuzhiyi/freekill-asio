@@ -20,6 +20,8 @@ public:
   typedef std::vector<std::map<std::string, std::string>> QueryResult;
   QueryResult select(const std::string &sql);
   void exec(const std::string &sql);
+  // Execute all statements atomically; throw on failure and preserve prior state.
+  void execTransaction(const std::vector<std::string> &statements);
 
   std::uint64_t getMemUsage();
 

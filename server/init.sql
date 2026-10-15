@@ -30,6 +30,12 @@ CREATE TABLE IF NOT EXISTS tempban (
   expireAt INTEGER  -- 时间戳
 );
 
+-- 与旧用户表兼容；每次初始化自动创建，不修改已有封禁状态。
+CREATE TABLE IF NOT EXISTS account_ban_reason (
+  uid INTEGER PRIMARY KEY,
+  reason TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS tempmute (
   uid INTEGER PRIMARY KEY,
   type INTEGER,  -- 1=完全禁言

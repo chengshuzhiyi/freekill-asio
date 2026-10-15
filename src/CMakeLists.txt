@@ -16,6 +16,7 @@ set(freekill_SRCS
   "server/server.cpp"
 
   "server/user/auth.cpp"
+  "server/user/account_ban.cpp"
   "server/user/serverplayer.cpp"
   "server/user/user_manager.cpp"
   "server/user/title_store.cpp"
