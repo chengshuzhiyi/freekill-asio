@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "title_store.h"
+#include "title_predicate.h"
 #include <cstdint>
 #include <cstddef>
-
-struct TitleProgress {
-  int64_t games = 0;
-  int64_t playSeconds = 0;
-};
 
 struct TitleRewardRule {
   AccountTitle title;
   int64_t minGames = 0;
   int64_t minPlaySeconds = 0;
   bool requireAll = true;
+  std::string check;
+  nlohmann::json params = nlohmann::json::object();
   bool matches(const TitleProgress &progress) const;
 };
 
@@ -25,8 +23,14 @@ public:
   std::vector<AccountTitle> evaluate(int userId, const TitleProgress &progress);
   const std::vector<TitleRewardRule> &rules() const { return activeRules; }
   bool enabled() const { return active; }
+  uint64_t generation() const { return revision; }
+  std::shared_ptr<const TitlePredicateProgram> program() const { return script; }
+  std::vector<TitleCheck> customChecks(int userId, bool includeOwned = false) const;
+  bool hasCustomChecks() const { return bool(script); }
 private:
   TitleStore &store;
   bool active = false;
   std::vector<TitleRewardRule> activeRules;
+  uint64_t revision = 0;
+  std::shared_ptr<const TitlePredicateProgram> script;
 };

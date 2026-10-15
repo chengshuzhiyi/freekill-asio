@@ -187,7 +187,8 @@ gcc src/lua_patched.c -o lua \
 # 编译 freekill-asio（静态）
 # -------------------------------
 echo '[+] 静态编译 freekill-asio'
-cmake -S "$SOURCE_DIR" -B "$SOURCE_DIR/build" --toolchain="$SOURCE_DIR/distro/static-build/alpine_static.cmake"
+cmake -S "$SOURCE_DIR" -B "$SOURCE_DIR/build" --toolchain="$SOURCE_DIR/distro/static-build/alpine_static.cmake" \
+  -DLUA_INCLUDE_DIR="$LUA_DIR/src" -DLUA_LIBRARY="$LUA_DIR/src/liblua.a"
 cmake --build "$SOURCE_DIR/build" --clean-first -j"$NPROC"
 fk_check_binary_version "$FK_PROJECT_VERSION" "$SOURCE_DIR/build/freekill-asio"
 cd "$ROOT_DIR"

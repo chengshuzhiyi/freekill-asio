@@ -7,6 +7,8 @@
 #include <set>
 #include <stdexcept>
 #include <string_view>
+#include <filesystem>
+#include <cctype>
 
 namespace {
 using json = nlohmann::json;
@@ -30,6 +32,7 @@ int64_t threshold(const json &object, const char *key, int64_t multiplier) {
 }
 
 bool TitleRewardRule::matches(const TitleProgress &progress) const {
+  if (!check.empty()) return false; // Custom rules run only on the worker.
   if (progress.games < 0 || progress.playSeconds < 0) return false;
   if (requireAll)
     return (minGames == 0 || progress.games >= minGames)
@@ -48,9 +51,9 @@ size_t TitleRewards::loadFile(const std::string &filename) {
   if (!file.read(data.data(), static_cast<std::streamsize>(data.size())))
     throw std::runtime_error("读取称号规则失败：" + filename);
   const auto root = json::parse(data);
-  keys(root, {"version", "enabled", "titles", "description"});
-  if (!root.at("version").is_number_integer() || root.at("version") != 1)
-    throw std::invalid_argument("不支持的称号规则版本，version 应为整数 1。");
+  keys(root, {"version", "enabled", "titles", "description", "script"});
+  if (!root.at("version").is_number_integer() || (root.at("version") != 1 && root.at("version") != 2))
+    throw std::invalid_argument("不支持的称号规则版本，version 应为整数 1 或 2。");
   const bool enabled = root.value("enabled", true);
   const auto &entries = root.at("titles");
   if (!entries.is_array() || entries.size() > 128)
@@ -58,32 +61,80 @@ size_t TitleRewards::loadFile(const std::string &filename) {
   std::vector<TitleRewardRule> next;
   std::vector<AccountTitle> definitions;
   std::set<std::string> ids;
+  std::vector<std::string> checks;
   for (const auto &entry : entries) {
-    keys(entry, {"id", "title", "style", "conditions", "match", "enabled", "description"});
+    keys(entry, {"id", "title", "style", "conditions", "match", "enabled", "description", "check", "params"});
     TitleRewardRule rule;
     rule.title = {entry.at("id").get<std::string>(), entry.at("title").get<std::string>(),
                   entry.at("style").get<std::string>()};
     if (!TitleStore::validTitle(rule.title) || !ids.insert(rule.title.id).second)
       throw std::invalid_argument("称号 ID/样式/文字无效，或 ID 重复：" + rule.title.id);
-    const auto &conditions = entry.at("conditions");
-    keys(conditions, {"games", "play_minutes"});
-    rule.minGames = threshold(conditions, "games", 1);
-    rule.minPlaySeconds = threshold(conditions, "play_minutes", 60);
-    if (rule.minGames == 0 && rule.minPlaySeconds == 0)
-      throw std::invalid_argument("至少指定一个局数或对局时长条件：" + rule.title.id);
-    const auto match = entry.value("match", std::string("all"));
-    if (match != "all" && match != "any") throw std::invalid_argument("match 只能为 all 或 any。");
-    rule.requireAll = match == "all";
+    if (entry.contains("check")) {
+      if (entry.contains("conditions") || entry.contains("match"))
+        throw std::invalid_argument("check 不可与 conditions/match 混用："+rule.title.id);
+      rule.check = entry.at("check").get<std::string>();
+      if (rule.check.empty() || rule.check.size()>64 ||
+          !(std::isalpha(static_cast<unsigned char>(rule.check[0])) || rule.check[0]=='_') ||
+          !std::all_of(rule.check.begin(),rule.check.end(),[](unsigned char c) { return (c<128 && std::isalnum(c)) || c=='_'; }))
+        throw std::invalid_argument("check 必须为有效函数名称："+rule.title.id);
+      rule.params = entry.value("params", nlohmann::json::object());
+      if (!rule.params.is_object() || rule.params.dump().size()>8192)
+        throw std::invalid_argument("params 必须为不超过8192字节的对象："+rule.title.id);
+      checks.push_back(rule.check);
+    } else {
+      if (entry.contains("params")) throw std::invalid_argument("params 必须搭配 check。");
+      const auto &conditions = entry.at("conditions");
+      keys(conditions, {"games", "play_minutes"});
+      rule.minGames = threshold(conditions, "games", 1);
+      rule.minPlaySeconds = threshold(conditions, "play_minutes", 60);
+      if (rule.minGames == 0 && rule.minPlaySeconds == 0)
+        throw std::invalid_argument("至少指定一个局数或对局时长条件：" + rule.title.id);
+      const auto match = entry.value("match", std::string("all"));
+      if (match != "all" && match != "any") throw std::invalid_argument("match 只能为 all 或 any。");
+      rule.requireAll = match == "all";
+    }
     if (entry.value("enabled", true)) {
       definitions.push_back(rule.title);
       next.push_back(std::move(rule));
     }
   }
+  std::shared_ptr<const TitlePredicateProgram> nextScript;
+  if (!checks.empty() || root.contains("script")) {
+    if (root.at("version")!=2) throw std::invalid_argument("自定义判断需要 version: 2。");
+    const std::filesystem::path relative(root.at("script").get<std::string>());
+    if (relative.empty() || relative.is_absolute() || relative.extension()!=".lua")
+      throw std::invalid_argument("script 必须为规则文件目录内的相对 Lua 路径。");
+    for (const auto &part : relative) if (part=="..") throw std::invalid_argument("script 不允许跳出扩展包。");
+    const auto base = std::filesystem::canonical(std::filesystem::path(filename).parent_path().empty() ? "." : std::filesystem::path(filename).parent_path());
+    const auto path = std::filesystem::canonical(base/relative);
+    const auto inside = path.lexically_relative(base);
+    if (inside.empty() || *inside.begin()=="..") throw std::invalid_argument("script 不允许链接到扩展包之外。");
+    const auto length = std::filesystem::file_size(path);
+    if (length==0 || length>262144) throw std::invalid_argument("称号脚本应为1~262144字节。");
+    std::ifstream input(path,std::ios::binary);
+    std::string source(length,'\0');
+    if (!input.read(source.data(),static_cast<std::streamsize>(length))) throw std::runtime_error("读取称号脚本失败。");
+    nextScript = std::make_shared<TitlePredicateProgram>(std::move(source));
+    nextScript->validate(checks);
+  }
   // Validate the entire file before updating catalog/cache, keeping failed reloads atomic.
   if (!store.upsertTitles(definitions)) throw std::invalid_argument("称号定义保存失败。");
   activeRules = std::move(next);
   active = enabled;
+  script = std::move(nextScript);
+  ++revision;
   return activeRules.size();
+}
+
+std::vector<TitleCheck> TitleRewards::customChecks(int userId, bool includeOwned) const {
+  std::vector<TitleCheck> result;
+  if (!active || !script || userId<=0) return result;
+  std::set<std::string> owned;
+  for (const auto &title : store.profile(userId).owned) owned.insert(title.id);
+  for (const auto &rule : activeRules)
+    if (!rule.check.empty() && (includeOwned || !owned.contains(rule.title.id)))
+      result.push_back({rule.title.id,rule.check,rule.params});
+  return result;
 }
 
 std::vector<AccountTitle> TitleRewards::evaluate(int userId, const TitleProgress &progress) {

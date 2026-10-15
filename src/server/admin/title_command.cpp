@@ -13,9 +13,10 @@ title revoke <id> <name>...          撤销称号，已装备的该称号同时�
 title show <name>                   查看一个账号已拥有和已装备的称号。
 title reload                        从扩展包重载自动发放规则，并检查在线账号。
 title rules                         查看当前自动发放条件和启用状态。
-title progress <name>               查看账号累计有效局数与累计对局时长。
+title progress <name>               查看累计/分模式统计并预览判断结果，不发放称号。
 自动规则默认文件：packages/player_titles/auto_rewards.json，可通过 titleAutoRewardsFile 配置路径。
 conditions.games 为所有模式胜/负/平合计的有效局数，play_minutes 为累计对局分钟；match=all 全部满足，any 满足其一。
+version=2 可指定包内 script 与 check/params；Lua判断异步执行，出错不发放。
 每局结算后用最新累计统计检查未拥有称号，达标立即发放并刷新在线账号；登录和重载也会补查。
 统计包含系统上线前的历史进度；登录时会补发历史已达标称号。
 每个账号同一称号自动发放一次；管理员撤销后不会自动补回，可用 title grant 恢复。

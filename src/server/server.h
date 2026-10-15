@@ -16,6 +16,7 @@ class Sqlite3;
 class DbThread;
 class TitleStore;
 class TitleRewards;
+class TitlePredicateRunner;
 struct TitleProgress;
 
 struct ServerConfig {
@@ -64,7 +65,7 @@ public:
   TitleStore &titles();
   TitleRewards &titleRewards();
   TitleProgress titleProgress(int userId);
-  bool checkTitleRewards(int userId);
+  bool checkTitleRewards(int userId, bool preview = false);
   size_t reloadTitleRewards();
   DbThread &gameDatabase();  // gamedb的getter
   Shell &shell();
@@ -105,6 +106,8 @@ private:
   std::unique_ptr<Sqlite3> db;
   std::unique_ptr<TitleStore> m_titles;
   std::unique_ptr<TitleRewards> m_titleRewards;
+  std::unique_ptr<TitlePredicateRunner> m_titlePredicateRunner;
+  std::shared_ptr<int> m_titleCheckLifetime = std::make_shared<int>(0);
   std::unique_ptr<DbThread> gamedb;
   std::mutex transaction_mutex;
 

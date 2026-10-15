@@ -2,8 +2,8 @@
 # =============================================================
 # freekill-asio 一键打包脚本 (Linux)
 # 用法: ./build-release.sh
-# 产物: dist/freekill-asio-v0.1.19.tar.gz（版本从 CMakeLists.txt 读取）
-# 部署: tar xf 该包 → cd freekill-asio-v0.1.19 → ./start.sh
+# 产物: dist/freekill-asio-v0.1.20.tar.gz（版本从 CMakeLists.txt 读取）
+# 部署: tar xf 该包 → cd freekill-asio-v0.1.20 → ./start.sh
 # =============================================================
 set -e
 
@@ -48,12 +48,12 @@ install_deps() {
       run_sudo apt-get install -y git g++ cmake pkg-config \
         libasio-dev libssl-dev libcbor-dev nlohmann-json3-dev \
         libsqlite3-dev libgit2-dev libreadline-dev libspdlog-dev \
-        lua5.4 lua-socket lua-filesystem
+        lua5.4 liblua5.4-dev lua-socket lua-filesystem
       ;;
     alpine)
       run_sudo apk add git cmake build-base sqlite-dev readline-dev \
         nlohmann-json spdlog-dev boost-dev libgit2-dev libcbor-dev \
-        openssl-dev lua5.4 lua5.4-socket lua5.4-filesystem
+        openssl-dev lua5.4 lua5.4-dev lua5.4-socket lua5.4-filesystem
       ;;
     *)
       die "暂不支持的发行版 $ID，请参照 README 手动安装依赖后重跑。"

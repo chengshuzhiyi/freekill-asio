@@ -6,7 +6,7 @@
 
 称号系统以 CNB 仓库 https://cnb.cool/Qsgs-Fans/freekill-asio 为维护基线，包含该仓库的构建脚本、房间日志和账号检测更新。后续从这份仓库构建和修改；不要用旧版仓库的整文件覆盖新版本。
 
-当前称号系统版本为 `v0.1.19`。项目版本以根目录 `CMakeLists.txt` 为准，本地和 CNB 打包流程读取同一版本；构建后检查程序的 `--version` 输出，拒绝将旧程序打入新版本包。CNB 标签或手动 Release Tag 使用 `v0.1.19`，与源码不符会停止。
+当前称号系统版本为 `v0.1.20`。项目版本以根目录 `CMakeLists.txt` 为准，本地和 CNB 打包流程读取同一版本；构建后检查程序的 `--version` 输出，拒绝将旧程序打入新版本包。CNB 标签或手动 Release Tag 使用 `v0.1.20`，与源码不符会停止。
 
 ## 日常操作
 
@@ -92,7 +92,7 @@ title show 玩家一
    ./build/freekill-asio --version
    ```
 
-   版本输出应包含 `v0.1.19`。构建依赖见仓库 README。`title_store_test.cpp` 是独立模块测试，不编入服务器主程序。
+   版本输出应包含 `v0.1.20`。构建依赖见仓库 README。`title_store_test.cpp` 是独立模块测试，不编入服务器主程序。
 3. 停止旧服务，将新的 `build/freekill-asio` 安装到原服务程序位置，从原服务工作目录启动；保留 `server/users.db`、原配置和已有 `server/titles.db`。首次启动会自动创建称号数据库表；安装启用的自动规则文件后会注册其中的正式定义，账号达标后发放。
 4. 发布匹配的客户端称号核心代码（`Fk`，以及项目中的 `packages/freekill-core/Fk`）和正式样式包 `packages/player_titles`。客户端重启加载更新。只有样式压缩包不能代替核心代码更新，也不能代替 asio 程序更新。
 5. 确认服务器 `disabledFeatures` 没有禁用 `PlayerTitles`。正式客户端/服务器保持 `consoleTitles: false`、`titleTestMode: false`，不复制 `test/player_titles` 的测试扩展或测试账号数据库到正式环境。
@@ -156,3 +156,27 @@ title progress 玩家账号
 提高门槛只影响尚未拥有该称号的账号；已经发放的继续保留。修改门槛时保持 ID 不变，核心玩家仍为 rem_time_1080m，名士玩家仍为 rem_time_4200m，避免重复注册同名称号。
 
 正式 `test_` 隔离和本地样式映射仍沿用原规则。
+
+## 通用Lua判断（v0.1.20）
+
+v0.1.20链接Lua 5.4开发库，在独立工作线程中执行扩展包规则，不调用房间Lua。现有version 1配置与累计局数/时长条件继续有效。扩展包可提供version 2配置：根节点 `script` 指向同包内相对Lua路径，单条规则使用 `check` 函数名和 `params` 参数对象；与 `conditions/match` 二选一。脚本返回函数表，函数接收只读可信统计，返回布尔值和可选说明字符串。返回true后仍由主线程和TitleStore完成一次性领取、撤销保护与在线刷新。
+
+上下文包括账号ID/名称、当前Unix秒、累计局数/胜负平/对局时长，以及按模式ID索引的胜负平和总局数。历史统计复用原pWinRateView，无需数据库迁移；不存在的统计维度需要另行记录。胜率按胜/(胜+负+平)，建议同时设最低局数，并直接比较原始计数。
+
+完整字段、内置局数/胜率/组合函数及限制见配套 `player_titles/server/README.md`；默认关闭的 `auto_rewards.custom.example.json` 不会被自动加载，正式五条规则保持原值。必须先升级asio再启用version 2，否则旧程序会拒绝新字段。
+
+`title reload` 同时校验并更新脚本快照，失败保留旧规则；已排队的旧版本结果不会在重载后发放。`title rules` 显示check/params；`title progress` 显示分模式统计和异步判断预览，预览不写拥有关系。自定义检查异步完成；登录、结算和重载触发点保持不变。队列合并同账号旧请求，但预览与正式判断分开。回调重新核对规则版本、功能开关、账号存在及撤销记录。
+
+脚本只可读取数据，不提供I/O、数据库、系统命令或任意代码加载接口。每个条件使用独立Lua状态，限制8MiB内存、初始化/判断各200000条指令及约20毫秒，单账号批次约200毫秒；异常记日志并不发放。Lua判断不能阻塞对局线程，不共享账号或条件状态。管理员撤销、稳定称号ID和永久拥有语义不变。
+
+普通Linux构建增加 `liblua5.4-dev`（Debian/Ubuntu）或 `lua5.4-dev`（Alpine）；静态构建使用现有alpine-build.sh已编译安装的liblua.a。程序版本更新为v0.1.20，不应把旧二进制标记为新版本。
+
+隔离单元测试需要更新后的player_titles包：
+
+```sh
+cmake -S . -B build -DFK_TITLE_TESTS=ON -DFK_TITLE_PACKAGE_DIR=/path/to/player_titles
+cmake --build build --target title_predicate_test -j2
+ctest --test-dir build --output-on-failure
+```
+
+测试使用构建目录中的独立临时数据，不读取或修改正式数据库，不注册线上称号。

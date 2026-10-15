@@ -699,9 +699,12 @@ void executeTitleCommand(const TitleAdminCommand &command) {
   if (command.operation == Operation::Rules) {
     spdlog::info("自动称号：{}，规则文件：{}", server.titleRewards().enabled() ? "启用" : "关闭",
                  server.config().titleAutoRewardsFile);
-    for (const auto &rule : server.titleRewards().rules())
-      spdlog::info("{} | {} | 条件组合 {} | games={} | play_minutes={}", rule.title.id,
+    for (const auto &rule : server.titleRewards().rules()) {
+      if (!rule.check.empty())
+        spdlog::info("{} | {} | check={} | params={}",rule.title.id,rule.title.title,rule.check,rule.params.dump());
+      else spdlog::info("{} | {} | 条件组合 {} | games={} | play_minutes={}", rule.title.id,
                    rule.title.title, rule.requireAll ? "all" : "any", rule.minGames, rule.minPlaySeconds / 60);
+    }
     return;
   }
   if (command.operation == Operation::List) {
@@ -764,6 +767,9 @@ void executeTitleCommand(const TitleAdminCommand &command) {
     const auto progress = server.titleProgress(ids.at(0));
     spdlog::info("账号 {}：累计有效 {} 局，累计对局 {} 秒（{} 分钟）。",
                  command.accounts[0], progress.games, progress.playSeconds, progress.playSeconds / 60);
+    for (const auto &[mode,s] : progress.modes)
+      spdlog::info("模式 {}：有效 {} 局，胜 {}、负 {}、平 {}。",mode,s.games,s.wins,s.losses,s.draws);
+    server.checkTitleRewards(ids.at(0),true); // Preview only, never grants ownership.
     return;
   }
   if (command.operation == Operation::Show) {

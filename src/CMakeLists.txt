@@ -20,6 +20,7 @@ set(freekill_SRCS
   "server/user/user_manager.cpp"
   "server/user/title_store.cpp"
   "server/user/title_rewards.cpp"
+  "server/user/title_predicate.cpp"
 
   "server/room/roombase.cpp"
   "server/room/lobby.cpp"
@@ -41,6 +42,7 @@ set(freekill_SRCS
   "server/admin/admin_http.cpp"
 )
 
+target_include_directories(freekill-asio PRIVATE ${LUA_INCLUDE_DIR})
 target_precompile_headers(freekill-asio PRIVATE pch.h)
 target_sources(freekill-asio PRIVATE ${freekill_SRCS})
 set(FK_LOGGING_TARGET spdlog::spdlog)
@@ -55,5 +57,7 @@ target_link_libraries(freekill-asio PRIVATE
   ${FK_LOGGING_TARGET}
   readline
   nlohmann_json::nlohmann_json
+  ${LUA_LIBRARIES}
+  Threads::Threads
   ZLIB::ZLIB # -lz; zlib
 )
