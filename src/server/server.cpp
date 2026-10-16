@@ -4,6 +4,7 @@
 #include "server/room/room_manager.h"
 #include "server/room/room.h"
 #include "server/room/lobby.h"
+#include "server/room/room_invitations.h"
 #include "server/user/user_manager.h"
 #include "server/user/title_store.h"
 #include "server/user/title_rewards.h"
@@ -105,6 +106,7 @@ awaitable<void> Server::heartbeat() {
 
 void Server::listen(io_context &io_ctx, tcp::endpoint end, udp::endpoint uend) {
   main_io_ctx = &io_ctx;
+  m_roomInvitations = std::make_unique<RoomInvitations>(*this);
 
   m_socket = std::make_unique<ServerSocket>(io_ctx, end, uend);
   m_socket->set_new_connection_callback([this](std::shared_ptr<ClientSocket> p) {
@@ -132,6 +134,7 @@ void Server::stop() {
 
 // 提前析构掉Player啥的，防止instance复活
 void Server::_clear() {
+  if (m_roomInvitations) m_roomInvitations->stop();
   m_titleCheckLifetime.reset();
   m_titlePredicateRunner.reset();
   m_threads.clear();
@@ -157,6 +160,8 @@ void Server::destroy() {
 auto Server::context() -> decltype(*main_io_ctx) {
   return *main_io_ctx;
 }
+
+RoomInvitations &Server::roomInvitations() { return *m_roomInvitations; }
 
 TitleStore &Server::titles() { return *m_titles; }
 TitleRewards &Server::titleRewards() { return *m_titleRewards; }

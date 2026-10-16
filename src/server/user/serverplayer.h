@@ -29,6 +29,8 @@ public:
 
   bool isOnline() const;
   bool insideGame();
+  bool roomInvitesBlocked() const { return m_roomInvitesBlocked; }
+  void setRoomInvitesBlocked(bool blocked) { m_roomInvitesBlocked = blocked; }
   void setState(State state) override;
   void setReady(bool ready) override;
 
@@ -86,6 +88,7 @@ private:
   std::string screenName;   // screenName should not be same.
   std::string avatar;
   bool runned = false;
+  bool m_roomInvitesBlocked = false;
 
   int connId;
   std::string uuid_str;

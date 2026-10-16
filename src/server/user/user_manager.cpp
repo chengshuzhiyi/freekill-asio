@@ -7,6 +7,7 @@
 #include "server/server.h"
 #include "server/room/room_manager.h"
 #include "server/room/lobby.h"
+#include "server/room/room_invitations.h"
 #include "network/client_socket.h"
 #include "network/router.h"
 #include "core/c-wrapper.h"
@@ -202,6 +203,7 @@ void UserManager::setupPlayer(ServerPlayer &player, bool all_info) {
       "AddRobot",           // 自古可以加机器人
       "ChangeRoom",         // v0.1.1: 房间配置修改功能
       "PlayerTitles",       // Server-owned titles and local extension styles
+      "RoomInvitations",    // Server-owned lobby availability, opt-out and invitations
     };
     auto enabledFeaturesView = supportedFeatures
       | std::views::filter([&](const std::string& f) {
@@ -220,6 +222,7 @@ void UserManager::setupPlayer(ServerPlayer &player, bool all_info) {
     player.doNotify("SetServerSettings", toSend);
   }
 
+  Server::instance().roomInvitations().setupPlayer(player);
   Server::instance().checkTitleRewards(player.getId());
   player.sendTitleProfile();
   if (std::ranges::find(Server::instance().config().disabledFeatures, std::string_view("PlayerTitles"))

@@ -11,6 +11,7 @@
 #include "server/room/roombase.h"
 #include "server/room/room.h"
 #include "server/room/lobby.h"
+#include "server/room/room_invitations.h"
 #include "server/io/dbthread.hpp"
 #include "network/client_socket.h"
 #include "network/router.h"
@@ -223,6 +224,7 @@ void ServerPlayer::onNotificationGot(const Packet &packet) {
     }
     return;
   }
+  if (Server::instance().roomInvitations().handlePacket(*this, packet)) return;
   if (packet.command == "Heartbeat") {
     ttl = max_ttl;
     return;

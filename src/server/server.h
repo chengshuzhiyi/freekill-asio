@@ -7,6 +7,7 @@ class ClientSocket;
 
 class UserManager;
 class RoomManager;
+class RoomInvitations;
 class RoomThread;
 class TaskManager;
 
@@ -60,6 +61,7 @@ public:
 
   UserManager &user_manager() const;
   RoomManager &room_manager() const;
+  RoomInvitations &roomInvitations();
   TaskManager &task_manager() const;
   Sqlite3 &database();
   TitleStore &titles();
@@ -115,6 +117,7 @@ private:
 
   std::unique_ptr<UserManager> m_user_manager;
   std::unique_ptr<RoomManager> m_room_manager;
+  std::unique_ptr<RoomInvitations> m_roomInvitations;
   std::unique_ptr<TaskManager> m_task_manager;
 
   std::unique_ptr<Shell> m_shell;

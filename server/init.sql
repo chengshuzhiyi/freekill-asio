@@ -53,6 +53,12 @@ CREATE TABLE IF NOT EXISTS usergameinfo (
   totalGameTime INTEGER  -- 单位：秒
 );
 
+-- Account-scoped room invitation preference; persists across reconnects/devices.
+CREATE TABLE IF NOT EXISTS room_invite_preferences (
+  uid INTEGER PRIMARY KEY,
+  blocked INTEGER NOT NULL DEFAULT 0 CHECK(blocked IN (0,1))
+);
+
 CREATE TABLE IF NOT EXISTS friendinfo (
   id1 INTEGER,
   id2 INTEGER,

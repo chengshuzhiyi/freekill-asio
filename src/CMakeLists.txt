@@ -25,6 +25,7 @@ set(freekill_SRCS
 
   "server/room/roombase.cpp"
   "server/room/lobby.cpp"
+  "server/room/room_invitations.cpp"
   "server/room/room.cpp"
   "server/room/room_manager.cpp"
 
