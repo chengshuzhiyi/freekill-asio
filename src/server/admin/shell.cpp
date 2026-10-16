@@ -765,6 +765,10 @@ void executeTitleCommand(const TitleAdminCommand &command) {
                  command.accounts[0], progress.games, progress.playSeconds, progress.playSeconds / 60);
     for (const auto &[mode,s] : progress.modes)
       spdlog::info("模式 {}：有效 {} 局，胜 {}、负 {}、平 {}。",mode,s.games,s.wins,s.losses,s.draws);
+    for (const auto &[mode,roles] : progress.modeRoles)
+      for (const auto &[role,s] : roles)
+        spdlog::info("模式 {} / 身份 {}：有效 {} 局，胜 {}、负 {}、平 {}。",
+                     mode,role,s.games,s.wins,s.losses,s.draws);
     server.checkTitleRewards(ids.at(0),true); // Preview only, never grants ownership.
     return;
   }

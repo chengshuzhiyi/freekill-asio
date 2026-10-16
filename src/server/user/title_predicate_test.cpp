@@ -55,6 +55,29 @@ int main(int argc,char **argv) {
   assert(shipped.evaluate(p,{{"combo","any",{{"checks",children}}}})[0].eligible);
   std::cout<<"PASS: real package predicates, per-mode boundaries, raw win rate, missing modes, all/any\n";
 
+  auto identities=p;
+  identities.modeRoles["identity"]["lord"]={20,10,8,2};
+  identities.modeRoles["loyal_brave"]["lord"]={30,15,15,0};
+  identities.modeRoles["landlord"]["lord"]={1000,1000,0,0};
+  identities.modeRoles["duo"]["loyalist"]={1000,1000,0,0};
+  const auto lordParams=json{{"modes",json::array({"identity","loyal_brave"})},{"role","lord"},{"min_games",50},{"min_win_rate",50}};
+  auto roles=shipped.evaluate(identities,{
+    {"lord","role_win_rate",lordParams},
+    {"one_mode","role_win_rate",{{"mode","identity"},{"role","lord"},{"min_games",50},{"min_win_rate",50}}},
+    {"missing","role_win_rate",{{"mode","missing"},{"role","lord"},{"min_games",50},{"min_win_rate",50}}},
+    {"wrong_role","role_games",{{"modes",json::array({"identity","loyal_brave"})},{"role","loyalist"},{"min_games",50}}},
+    {"games","role_games",{{"modes",json::array({"identity","loyal_brave"})},{"role","lord"},{"min_games",50}}},
+    {"wins","role_wins",{{"modes",json::array({"identity","loyal_brave"})},{"role","lord"},{"min_wins",25}}},
+    {"duplicates","role_win_rate",{{"modes",json::array({"identity","identity"})},{"role","lord"},{"min_games",40},{"min_win_rate",50}}}
+  });
+  assert(roles[0].eligible && !roles[0].error && !roles[1].eligible && !roles[2].eligible && !roles[3].eligible);
+  assert(roles[4].eligible && roles[5].eligible && roles[6].error && !roles[6].eligible);
+  auto near=identities;near.modeRoles["identity"]["lord"]={10000,4999,5001,0};
+  assert(!shipped.evaluate(near,{{"rounded_role","role_win_rate",{{"mode","identity"},{"role","lord"},{"min_games",50},{"min_win_rate",50}}}})[0].eligible);
+  TitlePredicateProgram immutableRole("return {edit=function(c,p) c.mode_roles.identity.lord.wins=999;return true end}");
+  assert(immutableRole.evaluate(identities,{{"readonly","edit",json::object()}})[0].error);
+  std::cout<<"PASS: selected-mode role sums, raw role win rate, missing roles, duplicate modes and read-only role snapshots\n";
+
   const std::string sandbox=R"(local n=0;return {
     safe=function(c,p) return os==nil and io==nil and require==nil and load==nil and debug==nil and pcall==nil and ("x").rep==nil and ("x").match==nil end,
     ctx=function(c,p) c.modes.mode_a.wins=999;return true end,

@@ -6,7 +6,7 @@
 
 称号系统以 CNB 仓库 https://cnb.cool/Qsgs-Fans/freekill-asio 为维护基线，包含该仓库的构建脚本、房间日志和账号检测更新。后续从这份仓库构建和修改；不要用旧版仓库的整文件覆盖新版本。
 
-当前称号系统版本为 `v0.1.20`。项目版本以根目录 `CMakeLists.txt` 为准，本地和 CNB 打包流程读取同一版本；构建后检查程序的 `--version` 输出，拒绝将旧程序打入新版本包。CNB 标签或手动 Release Tag 使用 `v0.1.20`，与源码不符会停止。
+当前称号系统版本为 `v0.1.21`。项目版本以根目录 `CMakeLists.txt` 为准，本地和 CNB 打包流程读取同一版本；构建后检查程序的 `--version` 输出，拒绝将旧程序打入新版本包。CNB 标签或手动 Release Tag 使用 `v0.1.21`，与源码不符会停止。
 
 ## 日常操作
 
@@ -92,7 +92,7 @@ title show 玩家一
    ./build/freekill-asio --version
    ```
 
-   版本输出应包含 `v0.1.20`。构建依赖见仓库 README。`title_store_test.cpp` 是独立模块测试，不编入服务器主程序。
+   版本输出应包含 `v0.1.21`。构建依赖见仓库 README。`title_store_test.cpp` 是独立模块测试，不编入服务器主程序。
 3. 停止旧服务，将新的 `build/freekill-asio` 安装到原服务程序位置，从原服务工作目录启动；保留 `server/users.db`、原配置和已有 `server/titles.db`。首次启动会自动创建称号数据库表；安装启用的自动规则文件后会注册其中的正式定义，账号达标后发放。
 4. 发布匹配的客户端称号核心代码（`Fk`，以及项目中的 `packages/freekill-core/Fk`）和正式样式包 `packages/player_titles`。客户端重启加载更新。只有样式压缩包不能代替核心代码更新，也不能代替 asio 程序更新。
 5. 确认服务器 `disabledFeatures` 没有禁用 `PlayerTitles`。正式客户端/服务器保持 `consoleTitles: false`、`titleTestMode: false`，不复制 `test/player_titles` 的测试扩展或测试账号数据库到正式环境。
@@ -143,7 +143,7 @@ title progress 玩家账号
 
 启用规则会自动注册其正式定义；新账号零进度不获赠称号，达标后仅发放一次且不自动装备。一次性领取/管理员撤销记录保存在 titles.db 的 automatic_title_awards，新表在启动时自动创建，无需手动迁移。管理员 revoke 后不会自动补回，需要恢复用 grant。移除或关闭规则不撤销已有称号；稳定 ID 不应随门槛修改而改变。
 
-当前本地扩展包配置如下，二创可修改服务器规则文件后执行 `title reload`：
+原有五条配置保持如下；新增15条模式/身份勋章见下文及配套player_titles配置。二创可修改服务器规则文件后执行 `title reload`：
 
 | ID | 称号 | 自动条件 |
 | --- | --- | --- |
@@ -161,15 +161,15 @@ title progress 玩家账号
 
 v0.1.20链接Lua 5.4开发库，在独立工作线程中执行扩展包规则，不调用房间Lua。现有version 1配置与累计局数/时长条件继续有效。扩展包可提供version 2配置：根节点 `script` 指向同包内相对Lua路径，单条规则使用 `check` 函数名和 `params` 参数对象；与 `conditions/match` 二选一。脚本返回函数表，函数接收只读可信统计，返回布尔值和可选说明字符串。返回true后仍由主线程和TitleStore完成一次性领取、撤销保护与在线刷新。
 
-上下文包括账号ID/名称、当前Unix秒、累计局数/胜负平/对局时长，以及按模式ID索引的胜负平和总局数。历史统计复用原pWinRateView，无需数据库迁移；不存在的统计维度需要另行记录。胜率按胜/(胜+负+平)，建议同时设最低局数，并直接比较原始计数。
+上下文包括账号ID/名称、当前Unix秒、累计局数/胜负平/对局时长，以及按模式ID索引的胜负平和总局数。v0.1.21另外提供 `mode_roles[模式ID][身份ID]`，从已有pWinRate读取历史身份战绩；不与分模式/累计数重复累加，不新增数据库表。不存在的统计维度需要另行记录。胜率按胜/(胜+负+平)，建议同时设最低局数，并直接比较原始计数。
 
-完整字段、内置局数/胜率/组合函数及限制见配套 `player_titles/server/README.md`；默认关闭的 `auto_rewards.custom.example.json` 不会被自动加载，正式五条规则保持原值。必须先升级asio再启用version 2，否则旧程序会拒绝新字段。
+完整字段、内置局数/胜率/身份/组合函数及限制见配套 `player_titles/server/README.md`；默认关闭的 `auto_rewards.custom.example.json` 不会被自动加载。当前正式包保留五条旧规则并新增15个模式/身份勋章，使用version 2。必须先升级至asio v0.1.21再部署新配置，避免旧服务器没有mode_roles而无法判定身份规则。
 
-`title reload` 同时校验并更新脚本快照，失败保留旧规则；已排队的旧版本结果不会在重载后发放。`title rules` 显示check/params；`title progress` 显示分模式统计和异步判断预览，预览不写拥有关系。自定义检查异步完成；登录、结算和重载触发点保持不变。队列合并同账号旧请求，但预览与正式判断分开。回调重新核对规则版本、功能开关、账号存在及撤销记录。
+`title reload` 同时校验并更新脚本快照，失败保留旧规则；已排队的旧版本结果不会在重载后发放。`title rules` 显示check/params；`title progress` 显示分模式、分模式身份统计和异步判断预览，预览不写拥有关系。自定义检查异步完成；登录、结算和重载触发点保持不变。队列合并同账号旧请求，但预览与正式判断分开。回调重新核对规则版本、功能开关、账号存在及撤销记录。
 
 脚本只可读取数据，不提供I/O、数据库、系统命令或任意代码加载接口。每个条件使用独立Lua状态，限制8MiB内存、初始化/判断各200000条指令及约20毫秒，单账号批次约200毫秒；异常记日志并不发放。Lua判断不能阻塞对局线程，不共享账号或条件状态。管理员撤销、稳定称号ID和永久拥有语义不变。
 
-普通Linux构建增加 `liblua5.4-dev`（Debian/Ubuntu）或 `lua5.4-dev`（Alpine）；静态构建使用现有alpine-build.sh已编译安装的liblua.a。程序版本更新为v0.1.20，不应把旧二进制标记为新版本。
+普通Linux构建增加 `liblua5.4-dev`（Debian/Ubuntu）或 `lua5.4-dev`（Alpine）；静态构建使用现有alpine-build.sh已编译安装的liblua.a。通用判断自v0.1.20起需要Lua依赖，分模式身份战绩需要v0.1.21；不应把旧二进制标记为新版本。
 
 隔离单元测试需要更新后的player_titles包：
 
@@ -180,3 +180,11 @@ ctest --test-dir build --output-on-failure
 ```
 
 测试使用构建目录中的独立临时数据，不读取或修改正式数据库，不注册线上称号。
+
+## 分模式身份勋章（v0.1.21）
+
+服务器仅提供 `mode_roles` 只读统计，不内置具体勋章门槛；身份ID、合并模式、最低局数及胜率均在player_titles中配置。`aaa_role_mode`为普通身份局，`vanished_dragon`为忠胆英杰，`m_2v2_mode`为2v2，`m_1v2_mode`为欢乐斗地主，`new_heg_mode`为国战。主忠反内仅合并前两种模式，不能把2v2/斗地主重用的同名role算入身份勋章。野心家读取国战的 `wild` 身份。
+
+分模式15条新增规则及名称以配套 `player_titles/auto_rewards.json` 和README表格为准。2v2“合锋克敌”严格大于100局，配置最低101局；斗地主“独御双锋”是至少100局。胜率按原始胜场除以胜负平总和，不按四舍五入的显示值判断。历史战绩可补发；发放、永久拥有、撤销保护、登录/结算/重载触发方式保持不变。
+
+本地源码更新不表示线上生效。先构建并按维护授权部署v0.1.21，再发布匹配的player_titles并执行title reload/title rules/title progress核验。

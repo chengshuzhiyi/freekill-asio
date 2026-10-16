@@ -181,6 +181,20 @@ TitleProgress Server::titleProgress(int userId) {
     progress.losses += mode.losses; progress.draws += mode.draws;
     progress.userName = row.at("name");
   }
+  // Existing historical records already retain role within mode. Do not add these
+  // totals to the account/mode aggregates again, or unrelated modes sharing roles.
+  const auto roleRows = database().select(fmt::format(
+    "SELECT mode, role, COALESCE(win,0) AS win, COALESCE(lose,0) AS lose, "
+    "COALESCE(draw,0) AS draw FROM pWinRate WHERE id = {};", userId));
+  for (const auto &row : roleRows) {
+    if (row.at("mode").empty() || row.at("role").empty()) continue;
+    TitleModeProgress role;
+    role.wins = std::max<int64_t>(0, std::stoll(row.at("win")));
+    role.losses = std::max<int64_t>(0, std::stoll(row.at("lose")));
+    role.draws = std::max<int64_t>(0, std::stoll(row.at("draw")));
+    role.games = role.wins + role.losses + role.draws;
+    progress.modeRoles[row.at("mode")].emplace(row.at("role"), role);
+  }
   if (progress.userName.empty()) {
     const auto user = database().select(fmt::format("SELECT name FROM userinfo WHERE id = {};",userId));
     if (!user.empty()) progress.userName = user[0].at("name");

@@ -17,4 +17,5 @@ struct TitleProgress {
   std::string userName;
   int64_t now = 0;
   std::map<std::string, TitleModeProgress> modes;
+  std::map<std::string, std::map<std::string, TitleModeProgress>> modeRoles;
 };

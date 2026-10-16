@@ -172,14 +172,20 @@ public:
 };
 
 json context(const TitleProgress &p) {
-  json modes = json::object();
-  for (const auto &[mode,s] : p.modes) modes[mode] = {
-    {"games",s.games},{"wins",s.wins},{"losses",s.losses},{"draws",s.draws},
-    {"win_rate",s.games > 0 ? double(s.wins)*100/double(s.games) : 0.0}};
+  const auto stats = [](const TitleModeProgress &s) {
+    return json{{"games",s.games},{"wins",s.wins},{"losses",s.losses},{"draws",s.draws},
+      {"win_rate",s.games > 0 ? double(s.wins)*100/double(s.games) : 0.0}};
+  };
+  json modes = json::object(), modeRoles = json::object();
+  for (const auto &[mode,s] : p.modes) modes[mode] = stats(s);
+  for (const auto &[mode,roles] : p.modeRoles) {
+    modeRoles[mode] = json::object();
+    for (const auto &[role,s] : roles) modeRoles[mode][role] = stats(s);
+  }
   return {{"user_id",p.userId},{"user_name",p.userName},{"now",p.now},
           {"games",p.games},{"wins",p.wins},{"losses",p.losses},{"draws",p.draws},
           {"play_seconds",p.playSeconds},{"play_minutes",double(p.playSeconds)/60},
-          {"modes",std::move(modes)}};
+          {"modes",std::move(modes)},{"mode_roles",std::move(modeRoles)}};
 }
 }
 
