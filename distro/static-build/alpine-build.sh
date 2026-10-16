@@ -5,11 +5,20 @@ set -e  # 遇到任何错误立即退出
 # 配置参数
 # -------------------------------
 LUA_VERSION="5.4.8"
+LIBGIT2_VERSION="v1.9.7"
+LIBGIT2_SHA256="1a4fbe7589e814777ae76b64734ad80f4ecad22cd33a22682a2aaea4ae5375e7"
+LIBCBOR_VERSION="v0.14.0"
+LIBCBOR_SHA256="a8c1516e741562cf95aa4479c64916c3d4d2623e24fdc35e414e2320e7300aae"
+LUASOCKET_VERSION="v3.1.0"
+LUASOCKET_SHA256="bf033aeb9e62bcaa8d007df68c119c966418e8c9ef7e4f2d7e96bddeca9cca6e"
+LFS_VERSION="v1_8_0"
+LFS_SHA256="16d17c788b8093f2047325343f5e9b74cccb1ea96001e45914a58bbae8932495"
 ROOT_DIR="/root"
 NPROC=$(nproc || echo 4)
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SOURCE_DIR=$(CDPATH= cd -- "${FK_SOURCE_DIR:-$SCRIPT_DIR/../..}" && pwd)
 . "$SOURCE_DIR/distro/build-version.sh"
+. "$SCRIPT_DIR/fetch-source.sh"
 FK_PROJECT_VERSION=$(fk_project_version "$SOURCE_DIR")
 fk_check_release_tag "$FK_PROJECT_VERSION" "${RELEASE_TAG:-}"
 echo "[+] 使用当前源码快照：$SOURCE_DIR (v$FK_PROJECT_VERSION)"
@@ -20,7 +29,7 @@ echo '[+] 设置构建环境'
 # 安装系统依赖
 # -------------------------------
 echo '[+] 安装系统依赖'
-apk add git vim cmake build-base ca-certificates \
+apk add git curl vim cmake build-base ca-certificates \
   sqlite-dev readline-dev nlohmann-json spdlog-dev boost-dev openssl-dev \
   readline-static ncurses-static sqlite-static \
   openssl-libs-static zlib-static
@@ -28,11 +37,8 @@ apk add git vim cmake build-base ca-certificates \
 # -------------------------------
 # 编译安装 libgit2（静态库）
 # -------------------------------
-if [ ! -d "$ROOT_DIR/libgit2" ]; then
-  echo '[+] 克隆 libgit2'
-  cd "$ROOT_DIR"
-  git clone https://github.com/libgit2/libgit2.git --depth 1 "$ROOT_DIR/libgit2"
-fi
+fk_fetch_github_source libgit2 libgit2/libgit2 "$LIBGIT2_VERSION" \
+  "$LIBGIT2_SHA256" "$ROOT_DIR/libgit2"
 
 if [ ! -f "$ROOT_DIR/libgit2/build/libgit2.a" ]; then
   echo '[+] 编译安装 libgit2（静态库）'
@@ -49,11 +55,8 @@ fi
 # -------------------------------
 # 编译安装 libcbor（静态库）
 # -------------------------------
-if [ ! -d "$ROOT_DIR/libcbor" ]; then
-  echo '[+] 克隆 libcbor'
-  cd "$ROOT_DIR"
-  git clone https://github.com/PJK/libcbor.git
-fi
+fk_fetch_github_source libcbor PJK/libcbor "$LIBCBOR_VERSION" \
+  "$LIBCBOR_SHA256" "$ROOT_DIR/libcbor"
 
 if [ ! -f "$ROOT_DIR/libcbor/build/src/libcbor.a" ]; then
   echo '[+] 编译安装 libcbor'
@@ -94,11 +97,8 @@ fi
 # 编译 luasocket（静态库）
 # -------------------------------
 LUASOCKET_DIR="$LUA_DIR/luasocket"
-if [ ! -d "$LUASOCKET_DIR" ]; then
-  echo '[+] 克隆 luasocket'
-  cd "$LUA_DIR"
-  git clone https://github.com/lunarmodules/luasocket
-fi
+fk_fetch_github_source luasocket lunarmodules/luasocket "$LUASOCKET_VERSION" \
+  "$LUASOCKET_SHA256" "$LUASOCKET_DIR"
 
 SOCKET_A="$LUASOCKET_DIR/src/socket.a"
 MIME_A="$LUASOCKET_DIR/src/mime.a"
@@ -130,11 +130,8 @@ fi
 # -------------------------------
 LFS_DIR="$LUA_DIR/luafilesystem"
 LFS_A="$LFS_DIR/src/lfs.a"
-if [ ! -d "$LFS_DIR" ]; then
-  echo '[+] 克隆 luafilesystem'
-  cd "$LUA_DIR"
-  git clone https://github.com/lunarmodules/luafilesystem
-fi
+fk_fetch_github_source luafilesystem lunarmodules/luafilesystem "$LFS_VERSION" \
+  "$LFS_SHA256" "$LFS_DIR"
 
 if [ ! -f "$LFS_A" ]; then
   echo '[+] 编译 luafilesystem 静态库'
