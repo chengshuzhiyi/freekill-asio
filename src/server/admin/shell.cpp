@@ -945,8 +945,8 @@ void Shell::statCommand(StringList &) {
   spdlog::info("Player(s) logged in: {}", players.size());
   // spdlog::info("Rooms: {}", server.room_manager().getRooms().size());
 
-  auto &threads = server.getThreads();
-  for (auto &[id, thr] : threads) {
+  auto threads = server.getThreads();
+  for (auto &thr : threads) {
     auto roomsCount = thr->getRefCount();
     auto &L = thr->getLua();
 
@@ -955,7 +955,7 @@ void Shell::statCommand(StringList &) {
     if (roomsCount == 0 && outdated) {
       server.removeThread(thr->id());
     } else {
-      spdlog::info("RoomThread {} | {} | {} room(s) {}", id, stat_str, roomsCount,
+      spdlog::info("RoomThread {} | {} | {} room(s) {}", thr->id(), stat_str, roomsCount,
             outdated ? "| Outdated" : "");
     }
   }

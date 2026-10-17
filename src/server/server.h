@@ -4,6 +4,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include <atomic>
+#include <future>
+#include <mutex>
+#include <vector>
+
 class ServerSocket;
 class ClientSocket;
 
@@ -34,6 +39,8 @@ struct ServerConfig {
   bool enableWhitelist = false;
   int roomCountPerThread = 2000;
   int maxPlayersPerDevice = 1000;
+  // 服务端启动后预创建的RoomThread数量
+  int prewarmThreads = 1;
   // 仅为一次性升级导入旧规则源保留；默认为空，只有显式配置才会触发。
   std::string titleAutoRewardsFile;
 
@@ -78,10 +85,12 @@ public:
   void sendEarlyPacket(ClientSocket &client, const std::string_view &type, const std::string_view &msg);
 
   RoomThread &createThread();
+  // 预创建RoomThread
+  void prewarmThreads(int count);
   void removeThread(int threadId);
   std::weak_ptr<RoomThread> getThread(int threadId);
   RoomThread &getAvailableThread();
-  const std::unordered_map<int, std::shared_ptr<RoomThread>> &getThreads() const;
+  std::vector<std::shared_ptr<RoomThread>> getThreads() const;
 
   void broadcast(const std::string_view &command, const std::string_view &jsonData);
 
@@ -119,7 +128,13 @@ private:
   std::unique_ptr<DbThread> gamedb;
   std::mutex transaction_mutex;
 
+  mutable std::mutex m_threads_mutex;
+  // 串行化RoomThread创建
+  std::mutex m_create_mutex;
   std::unordered_map<int, std::shared_ptr<RoomThread>> m_threads;
+  // 预创建线程的异步任务
+  std::vector<std::future<void>> m_prewarm_tasks;
+  std::atomic<bool> m_shutting_down = false;
 
   std::unique_ptr<UserManager> m_user_manager;
   std::unique_ptr<RoomManager> m_room_manager;

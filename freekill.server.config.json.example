@@ -11,5 +11,6 @@
   ],
   "enableWhitelist": false,
   "roomCountPerThread": 2000,
+  "prewarmThreads": 1,
   "maxPlayersPerDevice": 50
 }

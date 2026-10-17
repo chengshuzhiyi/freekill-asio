@@ -126,6 +126,13 @@ void Server::listen(io_context &io_ctx, tcp::endpoint end, udp::endpoint uend) {
   auto gamedb = std::make_unique<Sqlite3>("./server/game.db", "./server/gamedb_init.sql");  // 初始化
   this->gamedb = std::make_unique<DbThread>(*main_io_ctx, std::move(gamedb));
   this->gamedb->start();
+
+  // 预热 RoomThread
+  const int prewarmCount = config().prewarmThreads;
+  if (prewarmCount > 0) {
+    spdlog::info("[Prewarm] 开始在后台预创建 {} 个 RoomThread", prewarmCount);
+    prewarmThreads(prewarmCount);
+  }
 }
 
 void Server::stop() {
@@ -136,7 +143,18 @@ void Server::stop() {
 void Server::_clear() {
   m_titleCheckLifetime.reset();
   m_titlePredicateRunner.reset();
-  m_threads.clear();
+
+  // 先让后台预热停下
+  m_shutting_down = true;
+  for (auto &f : m_prewarm_tasks) {
+    if (f.valid()) f.wait();
+  }
+  m_prewarm_tasks.clear();
+
+  {
+    std::lock_guard lock(m_threads_mutex);
+    m_threads.clear();
+  }
 
   std::vector<std::shared_ptr<ServerPlayer>> players;
   for (auto &[_, p] : m_user_manager->getPlayers()) {
@@ -320,39 +338,87 @@ void Server::sendEarlyPacket(ClientSocket &client, const std::string_view &type,
 }
 
 RoomThread &Server::createThread() {
+  // 奈何实力不足，只好ai生成，唉
+  // 串行创建RoomThread。
+  // 这把锁除了避免多个 Lua 子进程同时抢磁盘 IO，还隐含保证了两处非线程安全的
+  // 初始化只在单一时刻发生，改动时务必留意：
+  //   1. RoomThread 构造函数里的 static int nextThreadId 自增（非原子）；
+  //   2. Server::instance() 的懒初始化（非线程安全）。
+  // 目前 createThread 只由主线程（玩家进服）和预热线程调用，二者都经过此锁。
+  std::lock_guard create_lock(m_create_mutex);
   auto thr = std::make_unique<RoomThread>(*main_io_ctx);
   auto id = thr->id();
-  m_threads[id] = std::move(thr);
-  return *m_threads[id];
+  auto shared = std::shared_ptr<RoomThread>(std::move(thr));
+  {
+    std::lock_guard lock(m_threads_mutex);
+    m_threads[id] = shared;
+  }
+  return *shared;
+}
+
+void Server::prewarmThreads(int count) {
+  if (count <= 0) return;
+
+  // 必须串行创建RoomThread
+  m_prewarm_tasks.emplace_back(std::async(std::launch::async, [this, count] {
+    for (int i = 0; i < count; i++) {
+      if (m_shutting_down.load()) return;
+
+      const auto t0 = std::chrono::steady_clock::now();
+      try {
+        createThread();
+      } catch (const std::exception &e) {
+        spdlog::error("[Prewarm] 预热线程失败: {}", e.what());
+        return;
+      }
+      const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - t0).count();
+      spdlog::info("[Prewarm] 预热完成第 {}/{} 个 RoomThread，耗时 {} ms", i + 1, count, ms);
+    }
+    spdlog::info("[Prewarm] 全部 {} 个 RoomThread 预热完毕", count);
+  }));
 }
 
 void Server::removeThread(int threadId) {
-  auto it = m_threads.find(threadId);
-  if (it != m_threads.end()) {
-    m_threads.erase(threadId);
-  }
+  std::lock_guard lock(m_threads_mutex);
+  m_threads.erase(threadId);
 }
 
 std::weak_ptr<RoomThread> Server::getThread(int threadId) {
-  if (!m_threads.contains(threadId)) return {};
-  return m_threads[threadId];
+  std::lock_guard lock(m_threads_mutex);
+  auto it = m_threads.find(threadId);
+  if (it == m_threads.end()) return {};
+  return it->second;
 }
 
 RoomThread &Server::getAvailableThread() {
-  for (const auto &it : m_threads) {
-    auto &thr = it.second;
-    if (thr->isOutdated()) continue;
-    if (thr->isFull()) continue;
-    return *thr;
+  // 先取出shared_ptr再解锁
+  std::shared_ptr<RoomThread> found;
+  {
+    std::lock_guard lock(m_threads_mutex);
+    for (const auto &it : m_threads) {
+      auto &thr = it.second;
+      if (thr->isOutdated()) continue;
+      if (thr->isFull()) continue;
+      found = thr;
+      break;
+    }
   }
 
-  return createThread();
+  if (!found) {
+    return createThread();
+  }
+  return *found;
 }
 
-const std::unordered_map<int, std::shared_ptr<RoomThread>> &
-  Server::getThreads() const
-{
-  return m_threads;
+std::vector<std::shared_ptr<RoomThread>> Server::getThreads() const {
+  std::lock_guard lock(m_threads_mutex);
+  std::vector<std::shared_ptr<RoomThread>> ret;
+  ret.reserve(m_threads.size());
+  for (const auto &it : m_threads) {
+    ret.push_back(it.second);
+  }
+  return ret;
 }
 
 void Server::broadcast(const std::string_view &command, const std::string_view &jsonData) {
@@ -389,6 +455,7 @@ void ServerConfig::loadConf(const char* jsonStr) {
   motd                = root.value("motd", motd);
   roomCountPerThread  = root.value("roomCountPerThread", roomCountPerThread);
   maxPlayersPerDevice = root.value("maxPlayersPerDevice", maxPlayersPerDevice);
+  prewarmThreads      = std::max(0, root.value("prewarmThreads", prewarmThreads));
   enableWhitelist     = root.value("enableWhitelist", enableWhitelist);
   titleAutoRewardsFile = root.value("titleAutoRewardsFile", titleAutoRewardsFile);
 
@@ -552,9 +619,12 @@ void Server::_refreshMd5() {
   }
 
   std::vector<int> to_rm;
-  for (auto &[id, thread] : m_threads) {
-    if (thread->isOutdated() && thread->getRefCount() == 0)
-      to_rm.push_back(id);
+  {
+    std::lock_guard lock(m_threads_mutex);
+    for (auto &[id, thread] : m_threads) {
+      if (thread->isOutdated() && thread->getRefCount() == 0)
+        to_rm.push_back(id);
+    }
   }
   for (auto id : to_rm) {
     removeThread(id);

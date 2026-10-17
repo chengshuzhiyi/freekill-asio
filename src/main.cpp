@@ -10,6 +10,8 @@
 
 #include <getopt.h>
 
+#include <chrono>
+
 namespace asio = boost::asio;
 using asio::ip::tcp;
 using asio::ip::udp;
@@ -81,7 +83,8 @@ static void initLogger() {
   auto spd_logger = std::make_shared<spdlog::logger>("fk-logger", begin(sinks), end(sinks));
   spdlog::register_logger(spd_logger);
   spdlog::set_default_logger(spd_logger);
-  spdlog::set_level(spdlog::level::trace);
+  spd_logger->set_level(spdlog::level::trace);
+  spd_logger->flush_on(spdlog::level::warn);
   spdlog::flush_every(std::chrono::seconds(3));
 }
 
