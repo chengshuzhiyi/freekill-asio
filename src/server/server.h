@@ -18,6 +18,8 @@ class Sqlite3;
 class DbThread;
 class TitleStore;
 class TitleRewards;
+class TitlePackages;
+class TitlePredicateRunner;
 struct TitleProgress;
 
 struct ServerConfig {
@@ -32,7 +34,8 @@ struct ServerConfig {
   bool enableWhitelist = false;
   int roomCountPerThread = 2000;
   int maxPlayersPerDevice = 1000;
-  std::string titleAutoRewardsFile = "packages/player_titles/auto_rewards.json";
+  // 仅为一次性升级导入旧规则源保留；默认为空，只有显式配置才会触发。
+  std::string titleAutoRewardsFile;
 
   void loadConf(const char *json);
 
@@ -65,8 +68,9 @@ public:
   Sqlite3 &database();
   TitleStore &titles();
   TitleRewards &titleRewards();
+  TitlePackages &titlePackages();
   TitleProgress titleProgress(int userId);
-  bool checkTitleRewards(int userId);
+  bool checkTitleRewards(int userId, bool preview = false);
   size_t reloadTitleRewards();
   DbThread &gameDatabase();  // gamedb的getter
   Shell &shell();
@@ -109,6 +113,9 @@ private:
   std::unique_ptr<Sqlite3> db;
   std::unique_ptr<TitleStore> m_titles;
   std::unique_ptr<TitleRewards> m_titleRewards;
+  std::unique_ptr<TitlePackages> m_titlePackages;
+  std::unique_ptr<TitlePredicateRunner> m_titlePredicateRunner;
+  std::shared_ptr<int> m_titleCheckLifetime = std::make_shared<int>(0);
   std::unique_ptr<DbThread> gamedb;
   std::mutex transaction_mutex;
 

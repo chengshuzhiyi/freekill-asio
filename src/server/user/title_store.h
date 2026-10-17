@@ -10,6 +10,12 @@ struct AccountTitle {
   std::string title;
   std::string style;
 };
+struct TitlePackageStyle { std::string code, title; };
+struct TitlePackageState {
+  std::string name, sourceFile;
+  bool enabled = true;
+  std::vector<TitlePackageStyle> styles;
+};
 struct TitleProfile {
   std::vector<AccountTitle> owned;
   AccountTitle equipped;
@@ -25,8 +31,10 @@ public:
   bool equip(int userId, const std::string &titleId);
   std::vector<AccountTitle> catalog();
   static bool validTitle(const AccountTitle &title);
-  bool upsertTitle(const AccountTitle &title);
   bool upsertTitles(const std::vector<AccountTitle> &titles);
+  bool packagesInitialized();
+  std::vector<TitlePackageState> packages();
+  void applyPackages(const std::vector<TitlePackageState> &, const std::vector<AccountTitle> &);
   bool grantAutomatic(int userId, const std::string &titleId);
   bool grant(const std::vector<int> &userIds, const std::string &titleId);
   bool revoke(const std::vector<int> &userIds, const std::string &titleId);

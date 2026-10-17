@@ -2,7 +2,7 @@
 
 cmake_minimum_required(VERSION 3.18)
 
-project(freekill-asio VERSION 0.1.19)
+project(freekill-asio VERSION 0.1.20)
 add_definitions(-DFK_VERSION=\"${CMAKE_PROJECT_VERSION}\")
 
 if (DEFINED RPC_DEBUG)
@@ -31,6 +31,11 @@ find_package(SQLite3 REQUIRED)
 find_package(spdlog REQUIRED)
 find_package(nlohmann_json REQUIRED)
 find_package(ZLIB REQUIRED)
+find_package(Lua 5.4 REQUIRED)
+find_package(Threads REQUIRED)
+if(LUA_VERSION_STRING VERSION_GREATER_EQUAL "5.5")
+  message(FATAL_ERROR "Title predicates require Lua 5.4")
+endif()
 find_package(PkgConfig)
 pkg_search_module(libgit2 REQUIRED libgit2)
 

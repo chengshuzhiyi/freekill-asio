@@ -2,6 +2,7 @@
 
 #include "c-wrapper.h"
 #include <sqlite3.h>
+#include <stdexcept>
 #include <spdlog/spdlog.h>
 #include "util.h"
 
@@ -70,6 +71,24 @@ void Sqlite3::exec(const std::string &sql) {
   std::lock_guard<std::mutex> locker { select_lock };
   auto bytes = sql.c_str();
   sqlite3_exec(db, bytes, nullptr, nullptr, nullptr);
+}
+
+void Sqlite3::execTransaction(const std::vector<std::string> &statements) {
+  std::lock_guard<std::mutex> locker { select_lock };
+  auto execute = [this](const char *sql) {
+    if (sqlite3_exec(db, sql, nullptr, nullptr, nullptr) != SQLITE_OK)
+      throw std::runtime_error(sqlite3_errmsg(db));
+  };
+  // A savepoint also works when a caller already holds an outer transaction.
+  execute("SAVEPOINT fk_atomic_write;");
+  try {
+    for (const auto &sql : statements) execute(sql.c_str());
+    execute("RELEASE fk_atomic_write;");
+  } catch (...) {
+    sqlite3_exec(db, "ROLLBACK TO fk_atomic_write;", nullptr, nullptr, nullptr);
+    sqlite3_exec(db, "RELEASE fk_atomic_write;", nullptr, nullptr, nullptr);
+    throw;
+  }
 }
 
 std::uint64_t Sqlite3::getMemUsage() {

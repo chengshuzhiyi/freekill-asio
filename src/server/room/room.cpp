@@ -76,7 +76,7 @@ void Room::setName(const std::string_view &name) { this->name = name; }
 
 size_t Room::getCapacity() const { return capacity; }
 
-void Room::setCapacity(size_t capacity) { this->capacity = capacity; }
+void Room::setCapacity(size_t capacity) { this->capacity = capacity; updateOwnerKickDeadline(true); }
 
 bool Room::isFull() const { return players.size() >= capacity; }
 
@@ -167,6 +167,7 @@ void Room::setOwner(ServerPlayer &owner) {
   // BOT不能当房主！
   if (owner.getId() < 0) return;
   m_owner_conn_id = owner.getConnId();
+  updateOwnerKickDeadline(true);
   broadcast("RoomOwner", Cbor::encodeArray( { owner.getId() } ));
 }
 
@@ -196,6 +197,7 @@ void Room::addPlayer(ServerPlayer &player) {
 
   players.push_back(player.getConnId());
   player.setRoom(*this);
+  updateOwnerKickDeadline(true);
   // spdlog::debug("[ROOM_ADDPLAYER] ServerPlayer {} (connId={}, state={}) added to room {}", player.getId(), player.getConnId(), player.getStateString(), id);
 
   // 这集不用信号；这个信号是把玩家从大厅删除的
@@ -317,6 +319,7 @@ void Room::removePlayer(ServerPlayer &player) {
     // 游戏还没开始的话，直接删除这名玩家
     player.setReady(false);
     players.erase(it);
+    updateOwnerKickDeadline(true);
 
     // spdlog::debug("[ROOM_REMOVEPLAYER] ServerPlayer {} (connId={}, state={}) removed from room {}", player.getId(), player.getConnId(), player.getStateString(), id);
 
@@ -859,6 +862,7 @@ void Room::detectSameIpAndDevice() {
 
 void Room::manuallyStart() {
   if (!isFull() || isStarted()) return;
+  owner_kick_ready_since.reset();
 
   auto thr = thread().lock();
   if (!thr) return;
@@ -906,7 +910,24 @@ bool Room::isRejected(ServerPlayer &player) const {
 
 void Room::setPlayerReady(ServerPlayer &p, bool ready) {
   p.setReady(ready);
+  updateOwnerKickDeadline();
   broadcast("ReadyChanged", Cbor::encodeArray({ p.getId(), ready }));
+}
+
+// Other seated players may remove an idle owner only after 15 continuous seconds
+// of a full room with every non-owner ready. Client timers are not authority.
+void Room::updateOwnerKickDeadline(bool reset) {
+  if (reset) owner_kick_ready_since.reset();
+  bool allReady = !isStarted() && capacity > 1 && isFull()
+    && find(players, m_owner_conn_id) != players.end();
+  auto &um = Server::instance().user_manager();
+  for (auto connId : players) {
+    if (connId == m_owner_conn_id) continue;
+    auto member = um.findPlayerByConnId(connId).lock();
+    if (!member || !member->isReady()) { allReady = false; break; }
+  }
+  if (!allReady) owner_kick_ready_since.reset();
+  else if (!owner_kick_ready_since) owner_kick_ready_since = std::chrono::steady_clock::now();
 }
 
 // ------------------------------------------------
@@ -930,10 +951,14 @@ void Room::addRobotRequest(ServerPlayer &player, const Packet &) {
 }
 
 void Room::kickPlayer(ServerPlayer &player, const Packet &pkt) {
+  // Check the connection's actual seat, never the observed player's client-side Self ID.
+  const auto senderRoom = player.getRoom().lock();
+  if (isStarted() || !senderRoom || senderRoom.get()!=this || player.getId()<=0
+      || hasObserver(player) || find(players,player.getConnId())==players.end()) return;
   auto data = pkt.cborData;
   int i = 0;
   auto result = cbor_stream_decode((cbor_data)data.data(), data.size(), &Cbor::intCallbacks, &i);
-  if (result.read == 0 || i == 0) return;
+  if (result.read == 0 || result.read != data.size() || i == 0) return;
 
   auto &um = Server::instance().user_manager();
   auto &rm = Server::instance().room_manager();
@@ -942,7 +967,15 @@ void Room::kickPlayer(ServerPlayer &player, const Packet &pkt) {
   if (!p) return;
   if (isStarted()) return;
   auto room = p->getRoom().lock();
-  if (!room || room->getId() != id) return;
+  if (!room || room.get()!=this || p->getConnId()==player.getConnId()) return;
+  if (!hasObserver(*p) && find(players,p->getConnId())==players.end()) return;
+  if (player.getConnId()!=m_owner_conn_id) {
+    // A regular member cannot remove another member or observer.
+    if (p->getConnId()!=m_owner_conn_id) return;
+    updateOwnerKickDeadline();
+    if (!owner_kick_ready_since || std::chrono::steady_clock::now()-*owner_kick_ready_since
+        < std::chrono::seconds(15)) return;
+  }
 
   removePlayer(*p);
   rm.lobby().lock()->addPlayer(*p);
@@ -1035,6 +1068,7 @@ void Room::changeRoom(ServerPlayer &player, const Packet &packet) {
     if (!p) continue;
     p->setReady(false);
   }
+  updateOwnerKickDeadline(true);
 }
 
 void Room::switchToPlayer(ServerPlayer &player, const Packet &) {
@@ -1049,6 +1083,7 @@ void Room::switchToPlayer(ServerPlayer &player, const Packet &) {
   players.push_back(player.getConnId());
   broadcast("SwitchToPlayer", Cbor::encodeArray({ player.getId() }));
   player.setReady(false);
+  updateOwnerKickDeadline(true);
 
   auto mode = gameMode;
   if (player.getLastGameMode() != mode) {
@@ -1093,6 +1128,7 @@ void Room::switchToObserver(ServerPlayer &player, const Packet &) {
   observers.push_back(player.getConnId());
   broadcast("SwitchToObserver", Cbor::encodeArray({ player.getId() }));
   player.setReady(false);
+  updateOwnerKickDeadline(true);
 
   if (player.getConnId() == m_owner_conn_id) {
     auto cp = candidate.lock();
@@ -1101,6 +1137,7 @@ void Room::switchToObserver(ServerPlayer &player, const Packet &) {
 }
 
 void Room::ready(ServerPlayer &player, const Packet &) {
+  if (isStarted() || hasObserver(player) || find(players,player.getConnId())==players.end()) return;
   setPlayerReady(player, !player.isReady());
 }
 

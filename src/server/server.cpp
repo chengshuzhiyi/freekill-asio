@@ -7,6 +7,7 @@
 #include "server/user/user_manager.h"
 #include "server/user/title_store.h"
 #include "server/user/title_rewards.h"
+#include "server/user/title_packages.h"
 #include "server/user/auth.h"
 #include "server/user/serverplayer.h"
 #include "network/server_socket.h"
@@ -56,10 +57,11 @@ Server::Server() : m_socket { nullptr } {
   m_titleRewards = std::make_unique<TitleRewards>(*m_titles);
 
   reloadConfig();
+  m_titlePackages = std::make_unique<TitlePackages>(*m_titles, *m_titleRewards);
   try {
-    reloadTitleRewards();
+    m_titlePackages->initialize(config().titleAutoRewardsFile);
   } catch (const std::exception &e) {
-    spdlog::warn("自动称号规则未启用，手动称号仍可用：{}", e.what());
+    spdlog::warn("称号包初始化失败，使用 title unload/title reload 检查包状态：{}", e.what());
   }
   refreshMd5();
 
@@ -69,6 +71,8 @@ Server::Server() : m_socket { nullptr } {
 }
 
 Server::~Server() {
+  m_titleCheckLifetime.reset();
+  m_titlePredicateRunner.reset();
 }
 
 awaitable<void> Server::heartbeat() {
@@ -130,6 +134,8 @@ void Server::stop() {
 
 // 提前析构掉Player啥的，防止instance复活
 void Server::_clear() {
+  m_titleCheckLifetime.reset();
+  m_titlePredicateRunner.reset();
   m_threads.clear();
 
   std::vector<std::shared_ptr<ServerPlayer>> players;
@@ -156,34 +162,122 @@ auto Server::context() -> decltype(*main_io_ctx) {
 
 TitleStore &Server::titles() { return *m_titles; }
 TitleRewards &Server::titleRewards() { return *m_titleRewards; }
+TitlePackages &Server::titlePackages() { return *m_titlePackages; }
 
 TitleProgress Server::titleProgress(int userId) {
   TitleProgress progress;
   if (userId <= 0) return progress;
-  const auto games = database().select(fmt::format(
-    "SELECT COALESCE(SUM(total), 0) AS games FROM pWinRateView WHERE id = {};", userId));
+  progress.userId = userId;
+  progress.now = std::chrono::duration_cast<std::chrono::seconds>(
+    std::chrono::system_clock::now().time_since_epoch()).count();
+  const auto rows = database().select(fmt::format(
+    "SELECT mode, name, COALESCE(win,0) AS win, COALESCE(lose,0) AS lose, "
+    "COALESCE(draw,0) AS draw, COALESCE(total,0) AS total FROM pWinRateView WHERE id = {};", userId));
+  for (const auto &row : rows) {
+    TitleModeProgress mode;
+    mode.games = std::max<int64_t>(0,std::stoll(row.at("total")));
+    mode.wins = std::max<int64_t>(0,std::stoll(row.at("win")));
+    mode.losses = std::max<int64_t>(0,std::stoll(row.at("lose")));
+    mode.draws = std::max<int64_t>(0,std::stoll(row.at("draw")));
+    progress.modes.emplace(row.at("mode"),mode);
+    progress.games += mode.games; progress.wins += mode.wins;
+    progress.losses += mode.losses; progress.draws += mode.draws;
+    progress.userName = row.at("name");
+  }
+  // Existing historical records already retain role within mode. Do not add these
+  // totals to the account/mode aggregates again, or unrelated modes sharing roles.
+  const auto roleRows = database().select(fmt::format(
+    "SELECT mode, role, COALESCE(win,0) AS win, COALESCE(lose,0) AS lose, "
+    "COALESCE(draw,0) AS draw FROM pWinRate WHERE id = {};", userId));
+  for (const auto &row : roleRows) {
+    if (row.at("mode").empty() || row.at("role").empty()) continue;
+    TitleModeProgress role;
+    role.wins = std::max<int64_t>(0, std::stoll(row.at("win")));
+    role.losses = std::max<int64_t>(0, std::stoll(row.at("lose")));
+    role.draws = std::max<int64_t>(0, std::stoll(row.at("draw")));
+    role.games = role.wins + role.losses + role.draws;
+    progress.modeRoles[row.at("mode")].emplace(row.at("role"), role);
+  }
+  if (progress.userName.empty()) {
+    const auto user = database().select(fmt::format("SELECT name FROM userinfo WHERE id = {};",userId));
+    if (!user.empty()) progress.userName = user[0].at("name");
+  }
   const auto seconds = database().select(fmt::format(
     "SELECT COALESCE(totalGameTime, 0) AS seconds FROM usergameinfo WHERE id = {};", userId));
-  if (!games.empty()) progress.games = std::max<int64_t>(0, std::stoll(games[0].at("games")));
   if (!seconds.empty()) progress.playSeconds = std::max<int64_t>(0, std::stoll(seconds[0].at("seconds")));
   return progress;
 }
 
 size_t Server::reloadTitleRewards() {
-  const auto count = m_titleRewards->loadFile(config().titleAutoRewardsFile);
-  spdlog::info("已加载 {} 条自动称号规则，状态：{}，文件：{}", count,
-               m_titleRewards->enabled() ? "启用" : "关闭", config().titleAutoRewardsFile);
+  if (!m_titles->packagesInitialized()) m_titlePackages->initialize(config().titleAutoRewardsFile);
+  else m_titlePackages->reload();
+  const auto count = m_titleRewards->rules().size();
+  spdlog::info("已重载启用的称号包，共 {} 条自动规则，自动发放状态：{}", count,
+               m_titleRewards->enabled() ? "启用" : "关闭");
   return count;
 }
 
-bool Server::checkTitleRewards(int userId) {
+bool Server::checkTitleRewards(int userId, bool preview) {
   if (userId <= 0 || !m_titleRewards->enabled()
       || std::ranges::find(config().disabledFeatures, std::string_view("PlayerTitles"))
         != config().disabledFeatures.end()) return false;
   try {
-    const auto granted = m_titleRewards->evaluate(userId, titleProgress(userId));
+    const auto progress = titleProgress(userId);
+    std::vector<AccountTitle> granted;
+    if (preview) {
+      for (const auto &rule : m_titleRewards->rules()) if (rule.enabled && rule.check.empty())
+        spdlog::info("称号判断预览 {} | 账号 {} | {}",rule.title.id,userId,
+                     rule.matches(progress) ? "达标" : "未达标");
+    } else granted = m_titleRewards->evaluate(userId,progress);
     for (const auto &title : granted)
       spdlog::info("自动发放称号 {} | {}，账号 ID {}", title.id, title.title, userId);
+
+    auto checks = m_titleRewards->customChecks(userId,preview);
+    if (!checks.empty() && main_io_ctx) {
+      if (!m_titlePredicateRunner) m_titlePredicateRunner = std::make_unique<TitlePredicateRunner>();
+      const auto revision = m_titleRewards->generation();
+      const std::weak_ptr<int> lifetime = m_titleCheckLifetime;
+      auto *io = main_io_ctx;
+      const bool queued = m_titlePredicateRunner->submit(userId,m_titleRewards->program(),progress,
+        std::move(checks),[this,io,lifetime,userId,revision,preview](auto results) {
+          asio::post(*io,[this,lifetime,userId,revision,preview,results=std::move(results)] {
+            if (lifetime.expired()) return;
+            if (revision!=m_titleRewards->generation() || !m_titleRewards->enabled()
+                || std::ranges::find(config().disabledFeatures,std::string_view("PlayerTitles"))
+                   != config().disabledFeatures.end()) return;
+            try {
+              if (database().select(fmt::format("SELECT id FROM userinfo WHERE id = {};",userId)).empty()) return;
+              bool changed = false;
+              for (const auto &result : results) {
+                if (result.error) {
+                  spdlog::warn("称号判断失败 {} | 账号 {} | {}",result.id,userId,result.reason);
+                  continue;
+                }
+                if (preview) {
+                  spdlog::info("称号判断预览 {} | 账号 {} | {} | {}",result.id,userId,
+                               result.eligible ? "达标" : "未达标",result.reason);
+                } else if (result.eligible) {
+                  try {
+                    if (m_titles->grantAutomatic(userId,result.id)) {
+                      changed = true;
+                      spdlog::info("自动发放称号 {}，账号 ID {}",result.id,userId);
+                    }
+                  } catch (const std::exception &e) {
+                    spdlog::warn("自动称号保存失败 {} | 账号 {} | {}",result.id,userId,e.what());
+                  }
+                }
+              }
+              if (changed) {
+                auto player = m_user_manager->findPlayer(userId).lock();
+                if (player && player->isOnline()) player->sendTitleProfile();
+              }
+            } catch (const std::exception &e) {
+              spdlog::warn("账号 {} 的异步称号结果处理失败：{}",userId,e.what());
+            }
+          });
+        },preview);
+      if (!queued) spdlog::warn("称号判断队列繁忙，账号 {} 下次登录或结算重试。",userId);
+    }
     return !granted.empty();
   } catch (const std::exception &e) {
     spdlog::warn("账号 {} 的自动称号检查失败，下次登录或结算重试：{}", userId, e.what());

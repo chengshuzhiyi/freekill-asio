@@ -45,12 +45,12 @@ $ ./freekill-asio
 
 ```sh
 $ sudo apt install git g++ cmake pkg-config
-$ sudo apt install libasio-dev libssl-dev libcbor-dev nlohmann-json3-dev libsqlite3-dev libgit2-dev libreadline-dev libspdlog-dev
+$ sudo apt install libasio-dev libssl-dev libcbor-dev nlohmann-json3-dev libsqlite3-dev libgit2-dev libreadline-dev libspdlog-dev liblua5.4-dev
 ```
 
 其余版本较新的发行版（如Arch、Kali等）安装依赖方式与此大同小异。
 
-freekill-asio并不直接将Lua嵌入到自己执行，而是将Lua作为子进程执行，这需要系统安装了lua5.4。
+对局逻辑继续在Lua子进程执行，需要lua5.4。通用称号判断使用独立工作线程中的受限Lua 5.4状态，编译时还需Lua 5.4开发库；不与房间Lua共享状态。
 
 ```sh
 $ sudo apt install lua5.4 lua-socket lua-filesystem
@@ -63,7 +63,7 @@ $ sudo apt install lua5.4 lua-socket lua-filesystem
 ```sh
 $ apk add git cmake build-base
 $ apk add sqlite-dev readline-dev nlohmann-json spdlog-dev boost-dev libgit2-dev libcbor-dev
-$ apk add lua5.4 lua5.4-socket lua5.4-filesystem
+$ apk add lua5.4 lua5.4-dev lua5.4-socket lua5.4-filesystem
 ```
 
 之后的步骤一致，但是可以看到alpine占用的磁盘空间更低。

@@ -7,7 +7,9 @@
 // #include "server/rpc-lua/rpc-lua.h"
 #include "server/server.h"
 #include "server/user/serverplayer.h"
+#include "server/user/account_ban.h"
 #include "server/user/title_rewards.h"
+#include "server/user/title_packages.h"
 #include "server/user/user_manager.h"
 #include "server/room/room_manager.h"
 #include "server/room/room.h"
@@ -56,7 +58,7 @@ void Shell::helpCommand(StringList &) {
 
   spdlog::info("");
   spdlog::info("===== Account commands =====");
-  HELP_MSG("{}: Ban 1 or more accounts, IP, UUID by their <name>.", "ban");
+  HELP_MSG("{}: ban <name> [reason...]; ban --batch <name>... (accounts only).", "ban");
   HELP_MSG("{}: Unban 1 or more accounts by their <name>.", "unban");
   HELP_MSG(
       "{}: Ban 1 or more IP address. "
@@ -74,16 +76,14 @@ void Shell::helpCommand(StringList &) {
       "{}: Unban 1 or more UUID. "
       "At least 1 <name> required.",
       "unbanuuid");
-  HELP_MSG("{}: Ban an accounts by his <name> and <duration> (??m/??h/??d/??mo).", "tempban");
+  HELP_MSG("{}: tempban <name> <duration> [reason...] (??m/??h/??d/??mo).", "tempban");
   HELP_MSG("{}: Ban a player's chat by his <name> and <duration> (??m/??h/??d/??mo).", "tempmute");
   HELP_MSG("{}: Unban 1 or more players' chat by their <name>.", "unmute");
   HELP_MSG("{}: Add or remove names from whitelist.", "whitelist");
-  HELP_MSG("{}: Register, grant, revoke and inspect account titles.", "title");
+  HELP_MSG("{}: Register, grant, revoke and inspect account titles. Type \"title help\" for details.", "title");
   HELP_MSG("{}: device info <name>; 查看设备关联账号及最近 30 天有效注册名额，只读。", "device");
   HELP_MSG("{}: reset <name>'s password to 1234.", "resetpassword/rp");
 
-  spdlog::info("");
-  spdlog::info("{}", titleCommandHelp());
   spdlog::info("");
   spdlog::info("===== Package commands =====");
   HELP_MSG("{}: Install a new package from <url>.", "install");
@@ -300,7 +300,8 @@ void Shell::msgRoomCommand(StringList &list) {
   room->broadcast("ServerMessage", msg);
 }
 
-static void banAccount(Sqlite3 &db, const std::string_view &name, bool banned) {
+static void banAccount(Sqlite3 &db, const std::string_view &name, bool banned,
+                       const std::string &reason = "") {
   if (!Sqlite3::checkString(name))
     return;
   static constexpr const char *sql_find =
@@ -310,8 +311,13 @@ static void banAccount(Sqlite3 &db, const std::string_view &name, bool banned) {
     return;
   auto obj = result[0];
   int id = atoi(obj["id"].c_str());
-  db.exec(fmt::format("UPDATE userinfo SET banned={} WHERE id={};",
-                  banned ? 1 : 0, id));
+  try {
+    if (banned) setAccountBan(db, id, reason);
+    else clearAccountBan(db, id);
+  } catch (const std::exception &e) {
+    spdlog::error("Cannot update ban for {}: {}", name, e.what());
+    return;
+  }
 
   if (banned) {
     auto p = Server::instance().user_manager().findPlayer(id).lock();
@@ -325,16 +331,36 @@ static void banAccount(Sqlite3 &db, const std::string_view &name, bool banned) {
 }
 
 void Shell::banCommand(StringList &list) {
-  if (list.empty()) {
-    spdlog::warn("The 'ban' command needs at least 1 <name>.");
+  if (list.empty() || (list[0] == "--batch" && list.size() == 1)) {
+    spdlog::warn("usage: ban <name> [reason...]; ban --batch <name>... [-- reason...]");
     return;
   }
 
   auto &db = Server::instance().database();
 
-  for (auto &name : list) {
-    banAccount(db, name, true);
+  if (list[0] == "--batch") {
+    // 批量封禁：`ban --batch a b c` 全部使用默认理由；
+    // `ban --batch a b -- reason...` 让 reason 作用于整批，避免静默丢弃理由。
+    size_t end = list.size();
+    std::string reason;
+    for (size_t i = 1; i < list.size(); ++i) {
+      if (list[i] != "--") continue;
+      end = i;
+      for (size_t j = i + 1; j < list.size(); ++j) {
+        if (!reason.empty()) reason += ' ';
+        reason += list[j];
+      }
+      break;
+    }
+    for (size_t i = 1; i < end; ++i) banAccount(db, list[i], true, reason);
+    return;
   }
+  std::string reason;
+  for (size_t i = 1; i < list.size(); ++i) {
+    if (!reason.empty()) reason += ' ';
+    reason += list[i];
+  }
+  banAccount(db, list[0], true, reason);
 }
 
 void Shell::unbanCommand(StringList &list) {
@@ -464,49 +490,23 @@ void Shell::unbanUuidCommand(StringList &list) {
 }
 
 void Shell::tempbanCommand(StringList &list) {
-  if (list.size() != 2) {
-    spdlog::warn("usage: tempban <name> <duration>");
+  if (list.size() < 2) {
+    spdlog::warn("usage: tempban <name> <duration> [reason...]");
     return;
   }
 
   auto &db = Server::instance().database();
   auto name = list[0];
-  auto duration_str = list[1];
-  static const char *invalid_dur = "Invalid duration value. "
-    "Possible choices: ??m (minute), ??h (hour), ??d (day) and ??mo (month, 30 days).";
-  size_t pos;
-  long value;
+  int64_t duration_seconds;
   try {
-    value = std::stol(duration_str, &pos);
-  } catch (const std::exception& e) {
-    spdlog::warn(invalid_dur);
-    return;
-  }
-
-  if (value < 0) {
-    spdlog::warn(invalid_dur);
+    duration_seconds = accountBanDuration(list[1]);
+  } catch (const std::exception &e) {
+    spdlog::warn("{}", e.what());
     return;
   }
 
   using namespace std::chrono;
-  std::string unit = duration_str.substr(pos);
-
-  seconds duration;
-
-  if (unit == "m") {
-    duration = value * 60s;
-  } else if (unit == "h") {
-    duration = value * 3600s;
-  } else if (unit == "d") {
-    duration = value * 86400s;
-  } else if (unit == "mo") {
-    duration = value * 2592000s;
-  } else {
-    spdlog::warn(invalid_dur);
-    return;
-  }
-
-  auto end_tp = system_clock::now() + duration;
+  auto end_tp = system_clock::now() + seconds(duration_seconds);
   auto expireTimestamp = duration_cast<seconds>(end_tp.time_since_epoch()).count();
 
   if (!Sqlite3::checkString(name))
@@ -520,9 +520,17 @@ void Shell::tempbanCommand(StringList &list) {
 
   auto obj = result[0];
   int id = atoi(obj["id"].c_str());
-  db.exec(fmt::format("UPDATE userinfo SET banned=1 WHERE id={};", id));
-  db.exec(fmt::format(
-    "REPLACE INTO tempban (uid, expireAt) VALUES ({}, {});", id, expireTimestamp));
+  std::string reason;
+  for (size_t i = 2; i < list.size(); ++i) {
+    if (!reason.empty()) reason += ' ';
+    reason += list[i];
+  }
+  try {
+    setAccountBan(db, id, reason, expireTimestamp);
+  } catch (const std::exception &e) {
+    spdlog::error("Cannot update ban for {}: {}", name, e.what());
+    return;
+  }
 
   auto p = Server::instance().user_manager().findPlayer(id).lock();
   if (p) {
@@ -688,8 +696,32 @@ void executeTitleCommand(const TitleAdminCommand &command) {
     spdlog::info("{}", titleCommandHelp());
     return;
   }
-  if (command.operation == Operation::Reload) {
-    server.reloadTitleRewards();
+  if (command.operation == Operation::Packages || command.operation == Operation::Styles) {
+    bool found = command.package.empty();
+    const auto packages = server.titlePackages().packages();
+    if (packages.empty()) spdlog::info("暂无称号包，使用 title load <包名> 加载。");
+    for (const auto &package : packages) {
+      if (!command.package.empty() && command.package != package.name) continue;
+      found = true;
+      spdlog::info("{} | {} | {} 个样式 | 规则来源：{}", package.name,
+                   package.enabled ? "已加载" : "已卸载", package.styles.size(),
+                   package.sourceFile.empty() ? "title_pack.json" : package.sourceFile);
+      if (command.operation == Operation::Styles)
+        for (const auto &style : package.styles) spdlog::info("  {} | {}", style.code, style.title);
+    }
+    if (!found) throw std::invalid_argument("未管理此称号包："+command.package);
+    return;
+  }
+  if (command.operation == Operation::Reload || command.operation == Operation::Load
+      || command.operation == Operation::Unload) {
+    if (command.operation == Operation::Reload) server.reloadTitleRewards();
+    else if (command.operation == Operation::Load) {
+      server.titlePackages().load(command.package);
+      spdlog::info("已加载称号包 {}，清单定义已注册；私人称号仍需 title grant 发放。", command.package);
+    } else {
+      server.titlePackages().unload(command.package);
+      spdlog::info("已停用称号包 {}；拥有和装备记录保留，重新加载后恢复。", command.package);
+    }
     for (const auto &[userId, player] : server.user_manager().getPlayers()) {
       server.checkTitleRewards(userId);
       refreshTitleAccount(userId);
@@ -697,11 +729,15 @@ void executeTitleCommand(const TitleAdminCommand &command) {
     return;
   }
   if (command.operation == Operation::Rules) {
-    spdlog::info("自动称号：{}，规则文件：{}", server.titleRewards().enabled() ? "启用" : "关闭",
-                 server.config().titleAutoRewardsFile);
-    for (const auto &rule : server.titleRewards().rules())
-      spdlog::info("{} | {} | 条件组合 {} | games={} | play_minutes={}", rule.title.id,
+    spdlog::info("自动称号：{}，共 {} 条规则，使用 title packages 查看来源。",
+                 server.titleRewards().enabled() ? "启用" : "关闭", server.titleRewards().rules().size());
+    for (const auto &rule : server.titleRewards().rules()) {
+      spdlog::info("包 {} | {}", rule.package, rule.enabled ? "启用" : "关闭");
+      if (!rule.check.empty())
+        spdlog::info("{} | {} | check={} | params={}",rule.title.id,rule.title.title,rule.check,rule.params.dump());
+      else spdlog::info("{} | {} | 条件组合 {} | games={} | play_minutes={}", rule.title.id,
                    rule.title.title, rule.requireAll ? "all" : "any", rule.minGames, rule.minPlaySeconds / 60);
+    }
     return;
   }
   if (command.operation == Operation::List) {
@@ -712,8 +748,8 @@ void executeTitleCommand(const TitleAdminCommand &command) {
     return;
   }
   if (command.operation == Operation::Add) {
-    if (!store.upsertTitle(command.title)) {
-      spdlog::warn("称号保存失败：检查 ID、样式代号和文字长度；正式称号不能使用 test_ 前缀。");
+    if (!store.upsertTitles({command.title})) {
+      spdlog::warn("称号保存失败：检查 ID、样式代号和文字长度。");
       return;
     }
     spdlog::info("已保存称号 {} | {} | {}；注册不会自动发放。",
@@ -736,7 +772,7 @@ void executeTitleCommand(const TitleAdminCommand &command) {
       return;
     }
     if (!store.grant(ids, command.title.id)) {
-      spdlog::warn("称号 {} 未注册或不可发放，输入 title list 检查；本次未发放。", command.title.id);
+      spdlog::warn("称号 {} 未注册、样式包已卸载或不可发放，输入 title list/title packages 检查；本次未发放。", command.title.id);
       return;
     }
     for (int id : ids) refreshTitleAccount(id);
@@ -764,6 +800,13 @@ void executeTitleCommand(const TitleAdminCommand &command) {
     const auto progress = server.titleProgress(ids.at(0));
     spdlog::info("账号 {}：累计有效 {} 局，累计对局 {} 秒（{} 分钟）。",
                  command.accounts[0], progress.games, progress.playSeconds, progress.playSeconds / 60);
+    for (const auto &[mode,s] : progress.modes)
+      spdlog::info("模式 {}：有效 {} 局，胜 {}、负 {}、平 {}。",mode,s.games,s.wins,s.losses,s.draws);
+    for (const auto &[mode,roles] : progress.modeRoles)
+      for (const auto &[role,s] : roles)
+        spdlog::info("模式 {} / 身份 {}：有效 {} 局，胜 {}、负 {}、平 {}。",
+                     mode,role,s.games,s.wins,s.losses,s.draws);
+    server.checkTitleRewards(ids.at(0),true); // Preview only, never grants ownership.
     return;
   }
   if (command.operation == Operation::Show) {
@@ -777,7 +820,7 @@ void executeTitleCommand(const TitleAdminCommand &command) {
   const bool granting = command.operation == Operation::Grant;
   bool ok = granting ? store.grant(ids, command.title.id) : store.revoke(ids, command.title.id);
   if (!ok) {
-    spdlog::warn("称号 {} 未注册或不可管理；先用 title list/title add 检查。", command.title.id);
+    spdlog::warn("称号 {} 未注册或样式包已卸载；先用 title list/title packages 检查。", command.title.id);
     return;
   }
   for (size_t i = 0; i < ids.size(); ++i) {

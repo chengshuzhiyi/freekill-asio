@@ -5,35 +5,31 @@ set -e  # 遇到任何错误立即退出
 # 配置参数
 # -------------------------------
 LUA_VERSION="5.4.8"
+LIBGIT2_VERSION="v1.9.7"
+LIBGIT2_SHA256="1a4fbe7589e814777ae76b64734ad80f4ecad22cd33a22682a2aaea4ae5375e7"
+LIBCBOR_VERSION="v0.14.0"
+LIBCBOR_SHA256="a8c1516e741562cf95aa4479c64916c3d4d2623e24fdc35e414e2320e7300aae"
+LUASOCKET_VERSION="v3.1.0"
+LUASOCKET_SHA256="bf033aeb9e62bcaa8d007df68c119c966418e8c9ef7e4f2d7e96bddeca9cca6e"
+LFS_VERSION="v1_8_0"
+LFS_SHA256="16d17c788b8093f2047325343f5e9b74cccb1ea96001e45914a58bbae8932495"
 ROOT_DIR="/root"
 NPROC=$(nproc || echo 4)
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+SOURCE_DIR=$(CDPATH= cd -- "${FK_SOURCE_DIR:-$SCRIPT_DIR/../..}" && pwd)
+. "$SOURCE_DIR/distro/build-version.sh"
+. "$SCRIPT_DIR/fetch-source.sh"
+FK_PROJECT_VERSION=$(fk_project_version "$SOURCE_DIR")
+fk_check_release_tag "$FK_PROJECT_VERSION" "${RELEASE_TAG:-}"
+echo "[+] 使用当前源码快照：$SOURCE_DIR (v$FK_PROJECT_VERSION)"
 
 echo '[+] 设置构建环境'
-
-download_github_tarball() {
-  owner="$1"; repo="$2"; branch="$3"; dest="$4"
-  url="https://github.com/${owner}/${repo}/archive/refs/heads/${branch}.tar.gz"
-  echo "[+] 下载 ${owner}/${repo} (${branch})"
-  cd "$ROOT_DIR"
-  for attempt in 1 2 3; do
-    if wget -q --timeout=30 --tries=3 -O "${repo}.tar.gz" "$url"; then
-      mkdir -p "$dest"
-      tar xf "${repo}.tar.gz" --strip-components=1 -C "$dest"
-      rm "${repo}.tar.gz"
-      return 0
-    fi
-    echo "[*] 下载失败，第 ${attempt} 次重试..."
-    sleep 2
-  done
-  echo "[x] 无法下载 ${owner}/${repo}，请检查网络或镜像"
-  return 1
-}
 
 # -------------------------------
 # 安装系统依赖
 # -------------------------------
 echo '[+] 安装系统依赖'
-apk add git vim cmake build-base ca-certificates \
+apk add git curl vim cmake build-base ca-certificates \
   sqlite-dev readline-dev nlohmann-json spdlog-dev boost-dev openssl-dev \
   readline-static ncurses-static sqlite-static \
   openssl-libs-static zlib-static wget
@@ -41,9 +37,8 @@ apk add git vim cmake build-base ca-certificates \
 # -------------------------------
 # 编译安装 libgit2（静态库）
 # -------------------------------
-if [ ! -d "$ROOT_DIR/libgit2" ]; then
-  download_github_tarball libgit2 libgit2 master "$ROOT_DIR/libgit2"
-fi
+fk_fetch_github_source libgit2 libgit2/libgit2 "$LIBGIT2_VERSION" \
+  "$LIBGIT2_SHA256" "$ROOT_DIR/libgit2"
 
 if [ ! -f "$ROOT_DIR/libgit2/build/libgit2.a" ]; then
   echo '[+] 编译安装 libgit2（静态库）'
@@ -60,9 +55,8 @@ fi
 # -------------------------------
 # 编译安装 libcbor（静态库）
 # -------------------------------
-if [ ! -d "$ROOT_DIR/libcbor" ]; then
-  download_github_tarball PJK libcbor master "$ROOT_DIR/libcbor"
-fi
+fk_fetch_github_source libcbor PJK/libcbor "$LIBCBOR_VERSION" \
+  "$LIBCBOR_SHA256" "$ROOT_DIR/libcbor"
 
 if [ ! -f "$ROOT_DIR/libcbor/build/src/libcbor.a" ]; then
   echo '[+] 编译安装 libcbor'
@@ -103,9 +97,8 @@ fi
 # 编译 luasocket（静态库）
 # -------------------------------
 LUASOCKET_DIR="$LUA_DIR/luasocket"
-if [ ! -d "$LUASOCKET_DIR" ]; then
-  download_github_tarball lunarmodules luasocket master "$LUASOCKET_DIR"
-fi
+fk_fetch_github_source luasocket lunarmodules/luasocket "$LUASOCKET_VERSION" \
+  "$LUASOCKET_SHA256" "$LUASOCKET_DIR"
 
 SOCKET_A="$LUASOCKET_DIR/src/socket.a"
 MIME_A="$LUASOCKET_DIR/src/mime.a"
@@ -137,9 +130,8 @@ fi
 # -------------------------------
 LFS_DIR="$LUA_DIR/luafilesystem"
 LFS_A="$LFS_DIR/src/lfs.a"
-if [ ! -d "$LFS_DIR" ]; then
-  download_github_tarball lunarmodules luafilesystem master "$LFS_DIR"
-fi
+fk_fetch_github_source luafilesystem lunarmodules/luafilesystem "$LFS_VERSION" \
+  "$LFS_SHA256" "$LFS_DIR"
 
 if [ ! -f "$LFS_A" ]; then
   echo '[+] 编译 luafilesystem 静态库'
@@ -158,11 +150,6 @@ echo '[+] 静态链接嵌入模块的 Lua 解释器'
 cd "$LUA_DIR"
 cp src/lua.c src/lua_patched.c
 
-#printf '%s\n' \
-#  'int luaopen_lfs(lua_State *L);' \
-#  'int luaopen_socket_core(lua_State *L);' \
-#  'int luaopen_mime_core(lua_State *L);' > /tmp/lua_inject_headers.txt
-#sed -i '0i /tmp/lua_inject_headers.txt' src/lua_patched.c
 sed -i '/^static/ i\
 int luaopen_lfs(lua_State *L);\
 int luaopen_socket_core(lua_State *L);\
@@ -191,22 +178,11 @@ gcc src/lua_patched.c -o lua \
 # -------------------------------
 # 编译 freekill-asio（静态）
 # -------------------------------
-if [ ! -d "$ROOT_DIR/freekill-asio" ]; then
-  echo '[+] 克隆 freekill-asio'
-  cd "$ROOT_DIR"
-  git clone https://cnb.cool/chenshuzhiyi/freekill-asio
-else
-  echo '[+] 更新 freekill-asio'
-  cd "$ROOT_DIR/freekill-asio"
-  git pull
-fi
-
 echo '[+] 静态编译 freekill-asio'
-cd "$ROOT_DIR/freekill-asio"
-mkdir -p build && cd build
-cmake .. --toolchain=../distro/static-build/alpine_static.cmake >/dev/null 2>&1 || true
-cmake .. --toolchain=../distro/static-build/alpine_static.cmake
-make -j$NPROC
+cmake -S "$SOURCE_DIR" -B "$SOURCE_DIR/build" --toolchain="$SOURCE_DIR/distro/static-build/alpine_static.cmake" \
+  -DLUA_INCLUDE_DIR="$LUA_DIR/src" -DLUA_LIBRARY="$LUA_DIR/src/liblua.a"
+cmake --build "$SOURCE_DIR/build" --clean-first -j"$NPROC"
+fk_check_binary_version "$FK_PROJECT_VERSION" "$SOURCE_DIR/build/freekill-asio"
 cd "$ROOT_DIR"
 
 # -------------------------------
@@ -220,14 +196,14 @@ mkdir -p "$DIST_DIR"
 
 cd "$DIST_DIR"
 
-cp -r "$ROOT_DIR/freekill-asio/packages" .
+cp -r "$SOURCE_DIR/packages" .
 rm -f packages/.gitignore
 rm -f packages/*.db
 
-cp -r "$ROOT_DIR/freekill-asio/server" .
+cp -r "$SOURCE_DIR/server" .
 rm -f server/*.db
 rm -f server/rsa*
-cp -r "$ROOT_DIR/freekill-asio/freekill.server.config.json.example" .
+cp -r "$SOURCE_DIR/freekill.server.config.json.example" .
 
 # 复制 CA 证书
 mkdir -p certs
@@ -235,7 +211,7 @@ cp -rL /etc/ssl/certs/* certs/ 2>/dev/null || true
 
 # 创建 bin 目录并复制二进制
 mkdir -p bin
-cp "$ROOT_DIR/freekill-asio/build/freekill-asio" bin/
+cp "$SOURCE_DIR/build/freekill-asio" bin/
 cp "$LUA_DIR/lua" bin/lua5.4
 
 strip bin/freekill-asio

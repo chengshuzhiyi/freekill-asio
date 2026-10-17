@@ -11,6 +11,5 @@
   ],
   "enableWhitelist": false,
   "roomCountPerThread": 2000,
-  "maxPlayersPerDevice": 50,
-  "titleAutoRewardsFile": "packages/player_titles/auto_rewards.json"
+  "maxPlayersPerDevice": 50
 }
