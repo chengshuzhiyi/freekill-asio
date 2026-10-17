@@ -114,6 +114,7 @@ private:
   std::string name;         // “阴间大乱斗”
   size_t capacity = 0;         // by default is 5, max is 8
   int m_owner_conn_id = 0;
+  std::optional<std::chrono::steady_clock::time_point> owner_kick_ready_since;
 
   std::string settings;
   std::string gameMode;
@@ -148,6 +149,7 @@ private:
   void updatePlayerGameData(int id, const std::string_view &mode);
 
   void setPlayerReady(ServerPlayer &, bool ready);
+  void updateOwnerKickDeadline(bool reset = false);
 
   // handle packet
   void quitRoom(ServerPlayer &, const Packet &);
