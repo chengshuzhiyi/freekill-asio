@@ -173,11 +173,15 @@ int main(int argc, char *argv[]) {
   spdlog::info("server is starting");
 
   asio::io_context io_ctx;
-  Server::instance().listen(
+  const bool started = Server::instance().listen(
     io_ctx,
     tcp::endpoint(tcp::v6(), cfg.port),
     udp::endpoint(udp::v6(), cfg.port)
   );
+  if (!started) {
+    spdlog::shutdown();
+    return 1;
+  }
 
   shellAlive = true;
   io_ctx.run();

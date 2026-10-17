@@ -105,10 +105,17 @@ awaitable<void> Server::heartbeat() {
   }
 }
 
-void Server::listen(io_context &io_ctx, tcp::endpoint end, udp::endpoint uend) {
+bool Server::listen(io_context &io_ctx, tcp::endpoint end, udp::endpoint uend) {
   main_io_ctx = &io_ctx;
 
-  m_socket = std::make_unique<ServerSocket>(io_ctx, end, uend);
+  try {
+    m_socket = std::make_unique<ServerSocket>(io_ctx, end, uend);
+  } catch (const std::exception &e) {
+    spdlog::critical("无法在 {}:{} 启动服务端: {}", end.address().to_string(), end.port(), e.what());
+    spdlog::critical("请检查该端口是否已被其他进程占用（如另一个 FreeKill 实例），或用 --port 指定其他端口。");
+    return false;
+  }
+
   m_socket->set_new_connection_callback([this](std::shared_ptr<ClientSocket> p) {
     m_user_manager->processNewConnection(p);
   });
@@ -133,6 +140,8 @@ void Server::listen(io_context &io_ctx, tcp::endpoint end, udp::endpoint uend) {
     spdlog::info("[Prewarm] 开始在后台预创建 {} 个 RoomThread", prewarmCount);
     prewarmThreads(prewarmCount);
   }
+
+  return true;
 }
 
 void Server::stop() {

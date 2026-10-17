@@ -63,7 +63,8 @@ public:
   Server(Server &&) = delete;
   ~Server();
 
-  void listen(io_context &io_ctx, tcp::endpoint end, udp::endpoint uend);
+  // 返回 false 表示端口绑定失败（例如端口已被占用），调用方应干净退出
+  bool listen(io_context &io_ctx, tcp::endpoint end, udp::endpoint uend);
   void stop();
   static void destroy();
 
