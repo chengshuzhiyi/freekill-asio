@@ -356,8 +356,22 @@ RoomThread &Server::createThread() {
   return *shared;
 }
 
+bool Server::canPrewarm() const {
+  // 没有freekill-core不预创建 RoomThread 
+  std::error_code ec;
+  if (!std::filesystem::is_directory("packages/freekill-core", ec)) {
+    return false;
+  }
+  return !PackMan::instance().listPackages().empty();
+}
+
 void Server::prewarmThreads(int count) {
   if (count <= 0) return;
+
+  if (!canPrewarm()) {
+    spdlog::info("[Prewarm] 核心包尚未就绪，跳过预热");
+    return;
+  }
 
   // 必须串行创建RoomThread
   m_prewarm_tasks.emplace_back(std::async(std::launch::async, [this, count] {
@@ -368,7 +382,8 @@ void Server::prewarmThreads(int count) {
       try {
         createThread();
       } catch (const std::exception &e) {
-        spdlog::error("[Prewarm] 预热线程失败: {}", e.what());
+        // 预热只是优化，失败不影响服务端正常提供连接
+        spdlog::error("[Prewarm] 预热线程失败，跳过预热: {}", e.what());
         return;
       }
       const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -594,6 +609,13 @@ void Server::_refreshMd5() {
   md5 = calcFileMD5();
 
   PackMan::instance().refreshSummary();
+
+  // 启动时若因核心包未安装而跳过了预热，装完包后在这里补上。
+  // 已有的健康线程不会被重复创建，prewarmThreads 内部也已做幂等判断。
+  if (m_prewarm_tasks.empty() && !m_shutting_down.load()
+    && config().prewarmThreads > 0) {
+    prewarmThreads(config().prewarmThreads);
+  }
 
   auto &rm = room_manager();
   for (auto &[_, room] : rm.getRooms()) {

@@ -87,6 +87,8 @@ public:
   RoomThread &createThread();
   // 预创建RoomThread
   void prewarmThreads(int count);
+  // 核心包是否已安装就绪（未就绪时预热必然失败，应跳过）
+  bool canPrewarm() const;
   void removeThread(int threadId);
   std::weak_ptr<RoomThread> getThread(int threadId);
   RoomThread &getAvailableThread();
