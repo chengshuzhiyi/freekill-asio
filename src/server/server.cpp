@@ -8,6 +8,7 @@
 #include "server/user/user_manager.h"
 #include "server/user/title_store.h"
 #include "server/user/title_rewards.h"
+#include "server/user/title_packages.h"
 #include "server/user/auth.h"
 #include "server/user/serverplayer.h"
 #include "network/server_socket.h"
@@ -57,10 +58,11 @@ Server::Server() : m_socket { nullptr } {
   m_titleRewards = std::make_unique<TitleRewards>(*m_titles);
 
   reloadConfig();
+  m_titlePackages = std::make_unique<TitlePackages>(*m_titles, *m_titleRewards);
   try {
-    reloadTitleRewards();
+    m_titlePackages->initialize(config().titleAutoRewardsFile);
   } catch (const std::exception &e) {
-    spdlog::warn("自动称号规则未启用，手动称号仍可用：{}", e.what());
+    spdlog::warn("称号包初始化失败，使用 title unload/title reload 检查包状态：{}", e.what());
   }
   refreshMd5();
 
@@ -165,6 +167,7 @@ RoomInvitations &Server::roomInvitations() { return *m_roomInvitations; }
 
 TitleStore &Server::titles() { return *m_titles; }
 TitleRewards &Server::titleRewards() { return *m_titleRewards; }
+TitlePackages &Server::titlePackages() { return *m_titlePackages; }
 
 TitleProgress Server::titleProgress(int userId) {
   TitleProgress progress;
@@ -211,9 +214,11 @@ TitleProgress Server::titleProgress(int userId) {
 }
 
 size_t Server::reloadTitleRewards() {
-  const auto count = m_titleRewards->loadFile(config().titleAutoRewardsFile);
-  spdlog::info("已加载 {} 条自动称号规则，状态：{}，文件：{}", count,
-               m_titleRewards->enabled() ? "启用" : "关闭", config().titleAutoRewardsFile);
+  if (!m_titles->packagesInitialized()) m_titlePackages->initialize(config().titleAutoRewardsFile);
+  else m_titlePackages->reload();
+  const auto count = m_titleRewards->rules().size();
+  spdlog::info("已重载启用的称号包，共 {} 条自动规则，自动发放状态：{}", count,
+               m_titleRewards->enabled() ? "启用" : "关闭");
   return count;
 }
 
@@ -225,7 +230,7 @@ bool Server::checkTitleRewards(int userId, bool preview) {
     const auto progress = titleProgress(userId);
     std::vector<AccountTitle> granted;
     if (preview) {
-      for (const auto &rule : m_titleRewards->rules()) if (rule.check.empty())
+      for (const auto &rule : m_titleRewards->rules()) if (rule.enabled && rule.check.empty())
         spdlog::info("称号判断预览 {} | 账号 {} | {}",rule.title.id,userId,
                      rule.matches(progress) ? "达标" : "未达标");
     } else granted = m_titleRewards->evaluate(userId,progress);

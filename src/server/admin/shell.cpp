@@ -9,6 +9,7 @@
 #include "server/user/serverplayer.h"
 #include "server/user/account_ban.h"
 #include "server/user/title_rewards.h"
+#include "server/user/title_packages.h"
 #include "server/user/user_manager.h"
 #include "server/room/room_manager.h"
 #include "server/room/room.h"
@@ -684,8 +685,32 @@ void executeTitleCommand(const TitleAdminCommand &command) {
     spdlog::info("{}", titleCommandHelp());
     return;
   }
-  if (command.operation == Operation::Reload) {
-    server.reloadTitleRewards();
+  if (command.operation == Operation::Packages || command.operation == Operation::Styles) {
+    bool found = command.package.empty();
+    const auto packages = server.titlePackages().packages();
+    if (packages.empty()) spdlog::info("暂无称号包，使用 title load <包名> 加载。");
+    for (const auto &package : packages) {
+      if (!command.package.empty() && command.package != package.name) continue;
+      found = true;
+      spdlog::info("{} | {} | {} 个样式 | 规则：{}", package.name,
+                   package.enabled ? "已加载" : "已卸载", package.styles.size(),
+                   package.rulesFile.empty() ? "无" : package.rulesFile);
+      if (command.operation == Operation::Styles)
+        for (const auto &style : package.styles) spdlog::info("  {} | {}", style.code, style.title);
+    }
+    if (!found) throw std::invalid_argument("未管理此称号包："+command.package);
+    return;
+  }
+  if (command.operation == Operation::Reload || command.operation == Operation::Load
+      || command.operation == Operation::Unload) {
+    if (command.operation == Operation::Reload) server.reloadTitleRewards();
+    else if (command.operation == Operation::Load) {
+      server.titlePackages().load(command.package);
+      spdlog::info("已加载称号包 {}，私人称号需 title add/grant 注册发放。", command.package);
+    } else {
+      server.titlePackages().unload(command.package);
+      spdlog::info("已停用称号包 {}；拥有和装备记录保留，重新加载后恢复。", command.package);
+    }
     for (const auto &[userId, player] : server.user_manager().getPlayers()) {
       server.checkTitleRewards(userId);
       refreshTitleAccount(userId);
@@ -693,9 +718,10 @@ void executeTitleCommand(const TitleAdminCommand &command) {
     return;
   }
   if (command.operation == Operation::Rules) {
-    spdlog::info("自动称号：{}，规则文件：{}", server.titleRewards().enabled() ? "启用" : "关闭",
-                 server.config().titleAutoRewardsFile);
+    spdlog::info("自动称号：{}，共 {} 条规则，使用 title packages 查看来源。",
+                 server.titleRewards().enabled() ? "启用" : "关闭", server.titleRewards().rules().size());
     for (const auto &rule : server.titleRewards().rules()) {
+      spdlog::info("包 {} | {}", rule.package, rule.enabled ? "启用" : "关闭");
       if (!rule.check.empty())
         spdlog::info("{} | {} | check={} | params={}",rule.title.id,rule.title.title,rule.check,rule.params.dump());
       else spdlog::info("{} | {} | 条件组合 {} | games={} | play_minutes={}", rule.title.id,
@@ -735,7 +761,7 @@ void executeTitleCommand(const TitleAdminCommand &command) {
       return;
     }
     if (!store.grant(ids, command.title.id)) {
-      spdlog::warn("称号 {} 未注册或不可发放，输入 title list 检查；本次未发放。", command.title.id);
+      spdlog::warn("称号 {} 未注册、样式包已卸载或不可发放，输入 title list/title packages 检查；本次未发放。", command.title.id);
       return;
     }
     for (int id : ids) refreshTitleAccount(id);
@@ -783,7 +809,7 @@ void executeTitleCommand(const TitleAdminCommand &command) {
   const bool granting = command.operation == Operation::Grant;
   bool ok = granting ? store.grant(ids, command.title.id) : store.revoke(ids, command.title.id);
   if (!ok) {
-    spdlog::warn("称号 {} 未注册或不可管理；先用 title list/title add 检查。", command.title.id);
+    spdlog::warn("称号 {} 未注册或样式包已卸载；先用 title list/title packages 检查。", command.title.id);
     return;
   }
   for (size_t i = 0; i < ids.size(); ++i) {

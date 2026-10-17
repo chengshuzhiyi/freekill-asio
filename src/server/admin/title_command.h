@@ -4,9 +4,10 @@
 #include <string_view>
 
 struct TitleAdminCommand {
-  enum class Operation { Help, List, Add, Grant, GrantAll, Revoke, Show, Reload, Rules, Progress };
+  enum class Operation { Help, List, Add, Grant, GrantAll, Revoke, Show, Reload, Rules, Progress, Load, Unload, Packages, Styles };
   Operation operation = Operation::Help;
   AccountTitle title;
+  std::string package;
   std::vector<std::string> accounts;
 };
 

@@ -190,6 +190,33 @@ json context(const TitleProgress &p) {
 }
 
 TitlePredicateProgram::TitlePredicateProgram(std::string source) : source(std::move(source)) {}
+TitlePredicateProgram::TitlePredicateProgram(std::map<std::string, std::shared_ptr<const TitlePredicateProgram>> programs)
+  : programs(std::move(programs)) {}
+
+std::map<std::string, std::string> titleStyleCatalog(const std::string &source) {
+  VM vm(source);
+  auto *L = vm.L;
+  std::map<std::string, std::string> result;
+  lua_rawgeti(L, LUA_REGISTRYINDEX, vm.registry);
+  lua_pushnil(L);
+  while (lua_next(L, -2)) {
+    if (lua_type(L, -2) != LUA_TSTRING || !lua_istable(L, -1))
+      throw std::invalid_argument("styles.lua 必须返回样式代号到样式表的映射。");
+    size_t length;
+    const auto *key = lua_tolstring(L, -2, &length);
+    const std::string code(key, length);
+    lua_pushliteral(L, "title"); lua_rawget(L, -2);
+    std::string title;
+    if (lua_type(L, -1) == LUA_TSTRING) {
+      const auto *text = lua_tolstring(L, -1, &length); title.assign(text, length);
+    } else if (!lua_isnil(L, -1)) throw std::invalid_argument("样式 title 必须为字符串。");
+    lua_pop(L, 2);
+    result.emplace(code, std::move(title));
+    if (result.size() > 512) throw std::invalid_argument("每个称号包最多512个样式。");
+  }
+  return result;
+}
+
 void TitlePredicateProgram::validate(const std::vector<std::string> &checks) const {
   VM vm(source);
   VM::Validation data{&vm,&checks};
@@ -201,6 +228,15 @@ std::vector<TitleCheckResult> TitlePredicateProgram::evaluate(const TitleProgres
   const auto deadline = Clock::now()+std::chrono::milliseconds(200);
   for (const auto &check : checks) {
     if (Clock::now()>deadline) { results.push_back({check.id,false,"本次称号判断批次超时，下次检查重试",true}); continue; }
+    if (!programs.empty()) {
+      const auto found = programs.find(check.id);
+      if (found == programs.end()) results.push_back({check.id,false,"称号脚本快照不存在",true});
+      else {
+        auto batch = found->second->evaluate(p, {check});
+        results.insert(results.end(), batch.begin(), batch.end());
+      }
+      continue;
+    }
     // Recreate state per predicate as well: one condition cannot poison another.
     try {
       VM vm(source); const auto data = context(p); VM::Call call{&vm,&check,&data};

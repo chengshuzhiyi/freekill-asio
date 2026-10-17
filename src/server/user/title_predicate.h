@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 #include <functional>
 #include <memory>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -22,11 +23,16 @@ struct TitleCheckResult {
 class TitlePredicateProgram {
 public:
   explicit TitlePredicateProgram(std::string source);
+  explicit TitlePredicateProgram(std::map<std::string, std::shared_ptr<const TitlePredicateProgram>> programs);
   void validate(const std::vector<std::string> &checks) const;
   std::vector<TitleCheckResult> evaluate(const TitleProgress &, const std::vector<TitleCheck> &) const;
 private:
   std::string source;
+  std::map<std::string, std::shared_ptr<const TitlePredicateProgram>> programs;
 };
+
+// Read a declarative styles.lua with the same bounded, I/O-free Lua environment.
+std::map<std::string, std::string> titleStyleCatalog(const std::string &source);
 
 // One bounded background queue, independent of room Lua and the server event loop.
 class TitlePredicateRunner {

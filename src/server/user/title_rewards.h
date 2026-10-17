@@ -10,6 +10,8 @@ struct TitleRewardRule {
   int64_t minGames = 0;
   int64_t minPlaySeconds = 0;
   bool requireAll = true;
+  bool enabled = true;
+  std::string package;
   std::string check;
   nlohmann::json params = nlohmann::json::object();
   bool matches(const TitleProgress &progress) const;
@@ -19,6 +21,14 @@ struct TitleRewardRule {
 class TitleRewards {
 public:
   explicit TitleRewards(TitleStore &store) : store(store) {}
+  struct Snapshot {
+    std::vector<TitleRewardRule> rules;
+    std::shared_ptr<const TitlePredicateProgram> program;
+    bool enabled = false;
+  };
+  static Snapshot readFile(const std::string &filename);
+  static Snapshot combine(const std::map<std::string, Snapshot> &packages);
+  void activate(Snapshot snapshot) noexcept;
   size_t loadFile(const std::string &filename);
   std::vector<AccountTitle> evaluate(int userId, const TitleProgress &progress);
   const std::vector<TitleRewardRule> &rules() const { return activeRules; }

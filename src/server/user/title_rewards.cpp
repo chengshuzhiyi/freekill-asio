@@ -32,7 +32,7 @@ int64_t threshold(const json &object, const char *key, int64_t multiplier) {
 }
 
 bool TitleRewardRule::matches(const TitleProgress &progress) const {
-  if (!check.empty()) return false; // Custom rules run only on the worker.
+  if (!enabled || !check.empty()) return false; // Custom rules run only on the worker.
   if (progress.games < 0 || progress.playSeconds < 0) return false;
   if (requireAll)
     return (minGames == 0 || progress.games >= minGames)
@@ -41,7 +41,7 @@ bool TitleRewardRule::matches(const TitleProgress &progress) const {
     || (minPlaySeconds > 0 && progress.playSeconds >= minPlaySeconds);
 }
 
-size_t TitleRewards::loadFile(const std::string &filename) {
+TitleRewards::Snapshot TitleRewards::readFile(const std::string &filename) {
   std::ifstream file(filename, std::ios::binary | std::ios::ate);
   if (!file) throw std::runtime_error("称号规则文件不存在或不可读取：" + filename);
   const auto size = file.tellg();
@@ -59,12 +59,12 @@ size_t TitleRewards::loadFile(const std::string &filename) {
   if (!entries.is_array() || entries.size() > 128)
     throw std::invalid_argument("titles 必须是数组，最多 128 条规则。");
   std::vector<TitleRewardRule> next;
-  std::vector<AccountTitle> definitions;
   std::set<std::string> ids;
   std::vector<std::string> checks;
   for (const auto &entry : entries) {
     keys(entry, {"id", "title", "style", "conditions", "match", "enabled", "description", "check", "params"});
     TitleRewardRule rule;
+    rule.enabled = enabled;
     rule.title = {entry.at("id").get<std::string>(), entry.at("title").get<std::string>(),
                   entry.at("style").get<std::string>()};
     if (!TitleStore::validTitle(rule.title) || !ids.insert(rule.title.id).second)
@@ -94,7 +94,6 @@ size_t TitleRewards::loadFile(const std::string &filename) {
       rule.requireAll = match == "all";
     }
     if (entry.value("enabled", true)) {
-      definitions.push_back(rule.title);
       next.push_back(std::move(rule));
     }
   }
@@ -117,12 +116,41 @@ size_t TitleRewards::loadFile(const std::string &filename) {
     nextScript = std::make_shared<TitlePredicateProgram>(std::move(source));
     nextScript->validate(checks);
   }
-  // Validate the entire file before updating catalog/cache, keeping failed reloads atomic.
-  if (!store.upsertTitles(definitions)) throw std::invalid_argument("称号定义保存失败。");
-  activeRules = std::move(next);
-  active = enabled;
-  script = std::move(nextScript);
+  return {std::move(next), std::move(nextScript), enabled};
+}
+
+TitleRewards::Snapshot TitleRewards::combine(const std::map<std::string, Snapshot> &packages) {
+  Snapshot result;
+  std::set<std::string> ids;
+  std::map<std::string, std::shared_ptr<const TitlePredicateProgram>> programs;
+  for (const auto &[name, snapshot] : packages) {
+    result.enabled = result.enabled || snapshot.enabled;
+    for (auto rule : snapshot.rules) {
+      if (!ids.insert(rule.title.id).second)
+        throw std::invalid_argument("不同称号包中存在重复称号 ID：" + rule.title.id);
+      rule.package = name;
+      if (!rule.check.empty() && snapshot.program) programs.emplace(rule.title.id, snapshot.program);
+      result.rules.push_back(std::move(rule));
+    }
+  }
+  if (result.rules.size() > 1024) throw std::invalid_argument("已加载称号规则总数不能超过1024。");
+  if (!programs.empty()) result.program = std::make_shared<TitlePredicateProgram>(std::move(programs));
+  return result;
+}
+
+void TitleRewards::activate(Snapshot snapshot) noexcept {
+  activeRules = std::move(snapshot.rules);
+  script = std::move(snapshot.program);
+  active = snapshot.enabled;
   ++revision;
+}
+
+size_t TitleRewards::loadFile(const std::string &filename) {
+  auto snapshot = readFile(filename);
+  std::vector<AccountTitle> definitions;
+  for (const auto &rule : snapshot.rules) definitions.push_back(rule.title);
+  if (!store.upsertTitles(definitions)) throw std::invalid_argument("称号定义保存失败。");
+  activate(std::move(snapshot));
   return activeRules.size();
 }
 
@@ -132,7 +160,7 @@ std::vector<TitleCheck> TitleRewards::customChecks(int userId, bool includeOwned
   std::set<std::string> owned;
   for (const auto &title : store.profile(userId).owned) owned.insert(title.id);
   for (const auto &rule : activeRules)
-    if (!rule.check.empty() && (includeOwned || !owned.contains(rule.title.id)))
+    if (rule.enabled && !rule.check.empty() && (includeOwned || !owned.contains(rule.title.id)))
       result.push_back({rule.title.id,rule.check,rule.params});
   return result;
 }

@@ -2,7 +2,7 @@
 
 cmake_minimum_required(VERSION 3.18)
 
-project(freekill-asio VERSION 0.1.23)
+project(freekill-asio VERSION 0.1.24)
 add_definitions(-DFK_VERSION=\"${CMAKE_PROJECT_VERSION}\")
 
 if (DEFINED RPC_DEBUG)
@@ -76,6 +76,20 @@ if(FK_TITLE_TESTS)
   add_test(NAME title_predicates COMMAND title_predicate_test
     "${CMAKE_CURRENT_BINARY_DIR}/title-predicate-fixture"
     "${FK_TITLE_PACKAGE_DIR}/server/conditions.lua")
+  add_executable(title_packages_test
+    src/server/user/title_packages_test.cpp
+    src/server/user/title_packages.cpp
+    src/server/user/title_predicate.cpp
+    src/server/user/title_rewards.cpp
+    src/server/user/title_store.cpp
+    src/server/admin/title_command.cpp)
+  target_include_directories(title_packages_test PRIVATE src ${LUA_INCLUDE_DIR})
+  target_compile_options(title_packages_test PRIVATE -UNDEBUG)
+  target_link_libraries(title_packages_test PRIVATE
+    SQLite::SQLite3 nlohmann_json::nlohmann_json ${LUA_LIBRARIES} Threads::Threads)
+  add_test(NAME title_packages COMMAND title_packages_test
+    "${CMAKE_CURRENT_BINARY_DIR}/title-packages-fixture" "${FK_TITLE_PACKAGE_DIR}")
+
 endif()
 
 install(TARGETS freekill-asio DESTINATION bin)
