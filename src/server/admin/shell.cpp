@@ -692,9 +692,9 @@ void executeTitleCommand(const TitleAdminCommand &command) {
     for (const auto &package : packages) {
       if (!command.package.empty() && command.package != package.name) continue;
       found = true;
-      spdlog::info("{} | {} | {} 个样式 | 规则：{}", package.name,
+      spdlog::info("{} | {} | {} 个样式 | 清单/旧规则来源：{}", package.name,
                    package.enabled ? "已加载" : "已卸载", package.styles.size(),
-                   package.rulesFile.empty() ? "无" : package.rulesFile);
+                   package.sourceFile.empty() ? "无" : package.sourceFile);
       if (command.operation == Operation::Styles)
         for (const auto &style : package.styles) spdlog::info("  {} | {}", style.code, style.title);
     }
@@ -706,7 +706,7 @@ void executeTitleCommand(const TitleAdminCommand &command) {
     if (command.operation == Operation::Reload) server.reloadTitleRewards();
     else if (command.operation == Operation::Load) {
       server.titlePackages().load(command.package);
-      spdlog::info("已加载称号包 {}，私人称号需 title add/grant 注册发放。", command.package);
+      spdlog::info("已加载称号包 {}，清单定义已注册；私人称号仍需 title grant 发放。", command.package);
     } else {
       server.titlePackages().unload(command.package);
       spdlog::info("已停用称号包 {}；拥有和装备记录保留，重新加载后恢复。", command.package);

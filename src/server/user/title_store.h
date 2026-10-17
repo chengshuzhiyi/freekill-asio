@@ -12,7 +12,7 @@ struct AccountTitle {
 };
 struct TitlePackageStyle { std::string code, title; };
 struct TitlePackageState {
-  std::string name, rulesFile;
+  std::string name, sourceFile;
   bool enabled = true;
   std::vector<TitlePackageStyle> styles;
 };

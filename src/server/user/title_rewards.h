@@ -26,7 +26,7 @@ public:
     std::shared_ptr<const TitlePredicateProgram> program;
     bool enabled = false;
   };
-  static Snapshot readFile(const std::string &filename);
+  static Snapshot readFile(const std::string &filename, const std::vector<AccountTitle> *catalog = nullptr);
   static Snapshot combine(const std::map<std::string, Snapshot> &packages);
   void activate(Snapshot snapshot) noexcept;
   size_t loadFile(const std::string &filename);

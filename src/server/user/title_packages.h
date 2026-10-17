@@ -15,11 +15,15 @@ public:
   std::vector<TitlePackageState> packages() { return store.packages(); }
   static bool validName(const std::string &name);
 private:
-  using Snapshots = std::map<std::string, TitleRewards::Snapshot>;
+  struct PackageSnapshot {
+    TitleRewards::Snapshot rewards;
+    std::vector<AccountTitle> titles;
+  };
+  using Snapshots = std::map<std::string, PackageSnapshot>;
   TitleStore &store;
   TitleRewards &rewards;
   std::filesystem::path root;
   Snapshots snapshots;
-  TitleRewards::Snapshot read(TitlePackageState &state);
+  PackageSnapshot read(TitlePackageState &state);
   void apply(std::vector<TitlePackageState> states, Snapshots next);
 };

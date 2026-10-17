@@ -334,7 +334,7 @@ void TitleStore::applyPackages(const std::vector<TitlePackageState> &packages,
         INSERT INTO title_packages(name,rules_file,enabled) VALUES(?,?,?)
         ON CONFLICT(name) DO UPDATE SET rules_file=excluded.rules_file,enabled=excluded.enabled
       )");
-      save.bind(1,package.name); save.bind(2,package.rulesFile); save.bind(3,int(package.enabled)); save.row();
+      save.bind(1,package.name); save.bind(2,package.sourceFile); save.bind(3,int(package.enabled)); save.row();
       Statement reset(db, "UPDATE title_package_styles SET present=0 WHERE package=?");
       reset.bind(1,package.name); reset.row();
       for (const auto &style : package.styles) {

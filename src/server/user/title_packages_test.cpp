@@ -151,6 +151,123 @@ int main(int argc,char **argv) {
     assert(rewards.rules().size()==1 && rewards.rules()[0].title.id=="beta_award");
   }
   package(root,"alpha","alpha.gold",10);
+
+  // Manifest definitions are authoritative and independent of all rendering Lua/files.
+  const auto metaDb=folder/"metadata.db";
+  auto definition=[](std::string id,std::string style) {
+    return json{{"id",id},{"title",id},{"style",style}};
+  };
+  auto manifest=[&](std::string name) {
+    return json{{"version",1},{"name",name},{"styles",{{name+".gold","gold"}}},
+      {"titles",json::array({definition(name+"_private",name+".gold"),definition(name+"_earned",name+".gold")})}};
+  };
+  auto one=manifest("meta_one");one["rewards"]="server/rewards.json";
+  auto two=manifest("meta_two");two["rewards"]="auto_rewards.json";
+  auto three=manifest("meta_three");
+  write(root/"meta_one/title_pack.json",one.dump());
+  write(root/"meta_one/styles.lua","error('rendering Lua must not run on asio')");
+  write(root/"meta_one/server/rewards.json",json{{"version",1},{"titles",json::array({
+    {{"id","meta_one_earned"},{"conditions",{{"games",10}}}}
+  })}}.dump());
+  write(root/"meta_two/title_pack.json",two.dump());
+  write(root/"meta_two/conditions.lua","return {ok=function(ctx) return ctx.games>=20 end}");
+  write(root/"meta_two/auto_rewards.json",json{{"version",2},{"script","conditions.lua"},{"titles",json::array({
+    {{"id","meta_two_earned"},{"check","ok"}}
+  })}}.dump());
+  write(root/"meta_three/title_pack.json",three.dump());
+  write(root/"meta_three/auto_rewards.json","bad file deliberately not referenced by the manifest");
+  {
+    TitleStore store(metaDb.string().c_str());TitleRewards rewards(store);TitlePackages packs(store,rewards,root);
+    // Existing manual definition and equipment survive metadata migration/updates.
+    assert(store.upsertTitle({"meta_one_private","old name","meta_one.gold"}));
+    assert(store.grant({70},"meta_one_private") && store.equip(70,"meta_one_private"));
+    packs.initialize("");packs.load("meta_one");packs.load("meta_two");packs.load("meta_three");
+    assert(store.catalog().size()==6 && store.profile(71).owned.empty());
+    assert(store.profile(70).equipped.id=="meta_one_private");
+    assert(store.profile(70).equipped.title=="meta_one_private");
+    assert(fs::path(packs.packages()[0].sourceFile).filename()=="title_pack.json");
+    TitleProgress progress;progress.games=9;assert(rewards.evaluate(71,progress).empty());
+    progress.games=15;const auto grants=rewards.evaluate(71,progress);
+    assert(grants.size()==1 && grants[0].id=="meta_one_earned");
+    const auto custom=run(rewards,71,15);assert(custom.size()==1 && !custom[0].eligible);
+    one["titles"][0]["title"]="new package name";write(root/"meta_one/title_pack.json",one.dump());packs.reload();
+    assert(store.profile(70).equipped.title=="new package name");
+    const auto generation=rewards.generation();const auto count=packs.packages().size();
+    auto bad=one;
+    for(int variant=0;variant<9;++variant) {
+      bad=one;
+      if(variant==0)bad["version"]=1.0;
+      if(variant==1)bad["name"]="other_name";
+      if(variant==2)bad["titles"].push_back(bad["titles"][0]);
+      if(variant==3)bad["titles"][0]["style"]="undeclared.style";
+      if(variant==4)bad["rewards"]="../outside.json";
+      if(variant==5)bad["rewards"]="http://invalid.example/rules.json";
+      if(variant==6)bad["rewards"]="server\\rules.json";
+      if(variant==7)bad["grant_all"]=true;
+      if(variant==8)bad["titles"][0]["users"]={"someone"};
+      write(root/"meta_one/title_pack.json",bad.dump());rejects([&]{packs.reload();});
+      assert(rewards.generation()==generation && packs.packages().size()==count);
+      assert(store.profile(70).equipped.title=="new package name");
+    }
+    write(root/"meta_one/title_pack.json",one.dump());
+    // Rule IDs must exist; optional legacy title/style fields must agree with the manifest.
+    for(const auto &entry:json::array({
+      {{"id","not_declared"},{"conditions",{{"games",1}}}},
+      {{"id","meta_one_earned"},{"title","conflicting name"},{"conditions",{{"games",1}}}}
+    })) {
+      write(root/"meta_one/server/rewards.json",json{{"version",1},{"titles",json::array({entry})}}.dump());
+      rejects([&]{packs.reload();});assert(rewards.generation()==generation);
+    }
+    write(root/"meta_one/server/rewards.json",json{{"version",1},{"titles",json::array({
+      {{"id","meta_one_earned"},{"conditions",{{"games",10}}}}
+    })}}.dump());
+    auto conflict=manifest("meta_conflict");conflict["titles"][0]["id"]="meta_one_private";
+    write(root/"meta_conflict/title_pack.json",conflict.dump());
+    rejects([&]{packs.load("meta_conflict");});assert(rewards.generation()==generation);
+    // A missing/corrupt manifest must never silently fall back to rendering Lua or old rewards.
+    fs::remove(root/"meta_one/title_pack.json");rejects([&]{packs.reload();});
+    write(root/"meta_one/title_pack.json","not JSON");rejects([&]{packs.reload();});
+    assert(store.profile(70).equipped.title=="new package name");
+    write(root/"meta_one/title_pack.json",one.dump());
+    sqlite3 *db=nullptr;assert(sqlite3_open(metaDb.string().c_str(),&db)==SQLITE_OK);
+    assert(sqlite3_exec(db,"CREATE TRIGGER reject_manifest BEFORE INSERT ON title_catalog WHEN NEW.id='meta_rejected_private' BEGIN SELECT RAISE(ABORT,'injected'); END;",nullptr,nullptr,nullptr)==SQLITE_OK);
+    auto rejected=manifest("meta_rejected");write(root/"meta_rejected/title_pack.json",rejected.dump());
+    rejects([&]{packs.load("meta_rejected");});assert(packs.packages().size()==count && rewards.generation()==generation);
+    sqlite3_close(db);
+    packs.unload("meta_one");assert(store.profile(70).owned.empty() && store.profile(70).equipped.id.empty());
+  }
+  {
+    TitleStore store(metaDb.string().c_str());TitleRewards rewards(store);TitlePackages packs(store,rewards,root);
+    packs.initialize(defaultFile);assert(store.profile(70).owned.empty());
+    packs.load("meta_one");assert(store.profile(70).equipped.id=="meta_one_private");
+    assert(store.profile(70).equipped.title=="new package name" && store.profile(71).owned.size()==1);
+    assert(store.profile(72).owned.empty());
+  }
+  // A persisted 0.1.24 rules-file source upgrades to the adjacent manifest without touching ownership.
+  package(root,"upgrade","upgrade.gold",1);
+  {
+    TitleStore store((folder/"upgrade.db").string().c_str());TitleRewards rewards(store);TitlePackages packs(store,rewards,root);
+    packs.initialize((root/"upgrade/auto_rewards.json").string());
+    assert(store.grant({80},"upgrade_award") && store.equip(80,"upgrade_award"));
+  }
+  auto upgrade=manifest("upgrade");upgrade["titles"]=json::array({definition("upgrade_award","upgrade.gold"),definition("upgrade_private","upgrade.gold")});
+  upgrade["rewards"]="auto_rewards.json";write(root/"upgrade/title_pack.json",upgrade.dump());
+  write(root/"upgrade/styles.lua","error('legacy appearance parser must be bypassed')");
+  {
+    TitleStore store((folder/"upgrade.db").string().c_str());TitleRewards rewards(store);TitlePackages packs(store,rewards,root);
+    packs.initialize("");assert(store.profile(80).equipped.id=="upgrade_award");
+    assert(fs::path(packs.packages()[0].sourceFile).filename()=="title_pack.json" && store.catalog().size()==2);
+  }
+  std::cout<<"PASS: metadata-only manifest registration, ID-only native/Lua rules, no private gifts, ownership-preserving migration, private ID conflicts, strict manifest references, rollback and restart\n";
+
+  // Default-source bootstrap also recognizes a pure manifest with no legacy rule file.
+  fs::remove(root/"meta_three/auto_rewards.json");
+  {
+    TitleStore store((folder/"manifest-only-startup.db").string().c_str());TitleRewards rewards(store);TitlePackages packs(store,rewards,root);
+    packs.initialize((root/"meta_three/auto_rewards.json").string());
+    assert(store.catalog().size()==2 && !rewards.enabled());
+    assert(fs::path(packs.packages()[0].sourceFile).filename()=="title_pack.json");
+  }
   using Op=TitleAdminCommand::Operation;
   assert(parseTitleCommand({"load","other_titles"}).operation==Op::Load);
   assert(parseTitleCommand({"unload","other_titles"}).package=="other_titles");
@@ -162,11 +279,13 @@ int main(int argc,char **argv) {
   if(argc>2) {
     // Current production package, no image or QML execution required on asio.
     const auto installed=folder/"real_packages/player_titles";fs::create_directories(installed/"server");
-    for(const auto &f:{"styles.lua","auto_rewards.json","server/conditions.lua"})
-      fs::copy_file(fs::path(argv[2])/f,installed/f);
+    for(const auto &f:{"styles.lua","title_pack.json","auto_rewards.json","server/conditions.lua"})
+      if(fs::exists(fs::path(argv[2])/f)) fs::copy_file(fs::path(argv[2])/f,installed/f);
     TitleStore store((folder/"real.db").string().c_str());TitleRewards rewards(store);
     TitlePackages packs(store,rewards,folder/"real_packages");packs.initialize((installed/"auto_rewards.json").string());
     assert(rewards.rules().size()==20 && packs.packages()[0].styles.size()>20);
+    if(fs::exists(installed/"title_pack.json")) assert(store.catalog().size()==36);
+    assert(store.profile(1000).owned.empty());
   }
   std::cout<<"PASS: multi-package loading, independent scripts, unload/restart/restore, style tombstones, conflicts, atomic rollback, sandbox, routing, legacy migration and commands\n";
 }

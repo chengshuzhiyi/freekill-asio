@@ -41,7 +41,7 @@ bool TitleRewardRule::matches(const TitleProgress &progress) const {
     || (minPlaySeconds > 0 && progress.playSeconds >= minPlaySeconds);
 }
 
-TitleRewards::Snapshot TitleRewards::readFile(const std::string &filename) {
+TitleRewards::Snapshot TitleRewards::readFile(const std::string &filename, const std::vector<AccountTitle> *catalog) {
   std::ifstream file(filename, std::ios::binary | std::ios::ate);
   if (!file) throw std::runtime_error("称号规则文件不存在或不可读取：" + filename);
   const auto size = file.tellg();
@@ -58,6 +58,11 @@ TitleRewards::Snapshot TitleRewards::readFile(const std::string &filename) {
   const auto &entries = root.at("titles");
   if (!entries.is_array() || entries.size() > 128)
     throw std::invalid_argument("titles 必须是数组，最多 128 条规则。");
+  std::map<std::string, AccountTitle> definitions;
+  if (catalog) for (const auto &title : *catalog) {
+    if (!TitleStore::validTitle(title) || !definitions.emplace(title.id,title).second)
+      throw std::invalid_argument("清单称号定义无效或ID重复："+title.id);
+  }
   std::vector<TitleRewardRule> next;
   std::set<std::string> ids;
   std::vector<std::string> checks;
@@ -65,8 +70,17 @@ TitleRewards::Snapshot TitleRewards::readFile(const std::string &filename) {
     keys(entry, {"id", "title", "style", "conditions", "match", "enabled", "description", "check", "params"});
     TitleRewardRule rule;
     rule.enabled = enabled;
-    rule.title = {entry.at("id").get<std::string>(), entry.at("title").get<std::string>(),
-                  entry.at("style").get<std::string>()};
+    const auto id = entry.at("id").get<std::string>();
+    if (catalog) {
+      const auto found = definitions.find(id);
+      if (found==definitions.end()) throw std::invalid_argument("自动规则引用了未在清单定义的称号："+id);
+      rule.title = found->second;
+      if ((entry.contains("title") && entry.at("title")!=rule.title.title)
+          || (entry.contains("style") && entry.at("style")!=rule.title.style))
+        throw std::invalid_argument("自动规则的名称/样式与清单冲突："+id);
+    } else {
+      rule.title = {id, entry.at("title").get<std::string>(), entry.at("style").get<std::string>()};
+    }
     if (!TitleStore::validTitle(rule.title) || !ids.insert(rule.title.id).second)
       throw std::invalid_argument("称号 ID/样式/文字无效，或 ID 重复：" + rule.title.id);
     if (entry.contains("check")) {

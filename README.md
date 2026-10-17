@@ -13,6 +13,21 @@ freekill-asio是一个移除了Qt依赖的freekill服务端，力求不浪费服
 
 项目文档详见 https://fkbook-all-in-one.readthedocs.io/zh-cn/latest/for-devs/asio/index.html
 
+称号扩展包（v0.1.25）
+--------------
+
+称号名称、稳定ID和样式代号统一在扩展包 `title_pack.json` 声明；自动条件由它引用的JSON/Lua维护。asio负责账号存储、装备与授权校验，清单加载路径不执行客户端外观styles.lua。无清单旧包与旧命令保持兼容。
+
+```text
+title load my_titles
+title grant my_private 玩家账号
+title reload
+```
+
+加载自动注册清单内定义，不会赠送私人称号；新账号不默认获得称号。加载/卸载选择持久保存，卸载不删除玩家记录。更新称号内容和条件通常只需更新扩展包并reload，无需再次编译asio。首次使用清单需要先构建本版服务端；客户端原生程序无需为此重编。
+
+完整清单模板、旧包迁移、启用/停用、手动发放和诊断查询见 [称号管理与部署](docs/player-titles.md)。
+
 **已知问题 & TODO**
 
 - [ ] 优化`router->notify`和`router->request`，现版本相当于将消息复制了一遍，实验一下能不能直接分几段sendMessage以规避消息字符串的拷贝
