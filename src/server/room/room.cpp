@@ -1296,8 +1296,7 @@ void Room::respondInvite(ServerPlayer &sender, const Packet &packet) {
 
   auto oldRoom = target->getRoom().lock();
   if (oldRoom) oldRoom->removePlayer(*target);
-  auto lobby = Server::instance().room_manager().lobby().lock();
-  if (lobby) lobby->addPlayer(*target);
+  // 无需再 lobby->addPlayer
   addPlayer(*target);
 
   if (inviter) {

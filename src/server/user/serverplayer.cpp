@@ -258,6 +258,9 @@ void ServerPlayer::onDisconnected() {
       lobby->removePlayerByConnId(connId);
     } else {
       um.deletePlayer(*this);
+      // 将旁观在房间内的玩家也从大厅移除
+      if (auto lobby = Server::instance().room_manager().lobby().lock())
+        lobby->removePlayerByConnId(getConnId());
     }
   } else if (thinking()) {
     auto room = dynamic_pointer_cast<Room>(room_);
