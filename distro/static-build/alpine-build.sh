@@ -33,10 +33,23 @@ echo '[+] 安装系统依赖'
 if [ -f /etc/freekill-asio-build-deps ]; then
   echo '[*] 构建镜像已预装系统依赖，跳过 apk'
 else
-  apk add --no-cache git curl vim cmake build-base ca-certificates \
-    sqlite-dev readline-dev nlohmann-json spdlog-dev boost-dev openssl-dev \
+  apk add --no-cache git curl cmake build-base ca-certificates \
+    sqlite-dev readline-dev nlohmann-json spdlog-dev openssl-dev \
     readline-static ncurses-static sqlite-static \
     openssl-libs-static zlib-static wget
+
+  # 只取 Boost 头文件：boost-dev 会连带 python3/icu/全部 boost 库，
+  # 在 CI 上解包要几十分钟，而源码只 include 头文件、不链接任何 boost 库。
+  if ! { apk update \
+        && rm -rf /tmp/boost /tmp/boost1.84-dev-*.apk \
+        && apk fetch -o /tmp boost1.84-dev \
+        && mkdir -p /tmp/boost \
+        && tar -xzf /tmp/boost1.84-dev-*.apk -C /tmp/boost \
+        && cp -a /tmp/boost/usr/include/boost /usr/include/; }; then
+    echo '[!] Boost 头文件提取失败，回退安装 boost-dev'
+    apk add --no-cache boost-dev
+  fi
+  rm -rf /tmp/boost /tmp/boost1.84-dev-*.apk
 fi
 
 # -------------------------------

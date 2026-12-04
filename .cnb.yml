@@ -2,7 +2,7 @@
   tag_push:
     - name: build-and-release-amd64
       docker:
-        image: docker.cnb.cool/chenshuzhiyi/freekill-asio/build-env:latest
+        image: alpine:latest
       stages:
         - &s_build
           name: build
@@ -12,10 +12,6 @@
             git fetch --tags --force
             mkdir -p /root
             cp -r . /root/freekill-asio
-            # CNB 任务超过 10 分钟无输出会被强制关闭；构建期间每 20 秒打一条心跳。
-            ( while :; do sleep 60; echo "[+] 构建中 $(date +%H:%M:%S)"; done ) &
-            HB=$!
-            trap 'kill $HB 2>/dev/null || true' EXIT
             sh /root/freekill-asio/distro/static-build/alpine-build.sh
         - &s_rename
           name: rename-package
@@ -60,7 +56,7 @@
   web_trigger_build_release:
     - name: rebuild-amd64 (manual)
       docker:
-        image: docker.cnb.cool/chenshuzhiyi/freekill-asio/build-env:latest
+        image: alpine:latest
       stages:
         - *s_build
         - *s_rename
@@ -95,11 +91,6 @@
             set -eu
             IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}/build-env:latest"
             echo "[+] 构建镜像：$IMAGE"
-            # apk 解包 boost-dev 时 docker 可能长时间无输出，会被 CNB 判为静默超时；
-            # 构建/推送期间每 20 秒打一条心跳。
-            ( while :; do sleep 60; echo "[+] 镜像构建中 $(date +%H:%M:%S)"; done ) &
-            HB=$!
-            trap 'kill $HB 2>/dev/null || true' EXIT
             docker build --progress=plain -f distro/static-build/Dockerfile -t "$IMAGE" .
             docker push "$IMAGE"
             echo "[+] 已推送 $IMAGE"
