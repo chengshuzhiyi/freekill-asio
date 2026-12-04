@@ -14,7 +14,7 @@ LUASOCKET_SHA256="bf033aeb9e62bcaa8d007df68c119c966418e8c9ef7e4f2d7e96bddeca9cca
 LFS_VERSION="v1_8_0"
 LFS_SHA256="16d17c788b8093f2047325343f5e9b74cccb1ea96001e45914a58bbae8932495"
 ROOT_DIR="/root"
-NPROC=$(nproc || echo 4)
+NPROC="${FK_NPROC:-$(nproc 2>/dev/null || echo 4)}"
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SOURCE_DIR=$(CDPATH= cd -- "${FK_SOURCE_DIR:-$SCRIPT_DIR/../..}" && pwd)
 . "$SOURCE_DIR/distro/build-version.sh"
@@ -39,16 +39,19 @@ else
     openssl-libs-static zlib-static wget
 
   # 只取 Boost 头文件，避免安装整套 Boost
-  if ! { apk update \
-        && rm -rf /tmp/boost /tmp/boost1.84-dev-*.apk \
-        && apk fetch -o /tmp boost1.84-dev \
+  apk update
+  BOOST_DEV=$(apk search -q 'boost*-dev' 2>/dev/null |
+    sed -n 's/^\(boost[0-9][0-9.]*-dev\)-[0-9].*/\1/p' | head -n1)
+  BOOST_DEV=${BOOST_DEV:-boost-dev}
+  if ! { rm -rf /tmp/boost /tmp/"$BOOST_DEV"-*.apk \
+        && apk fetch -o /tmp "$BOOST_DEV" \
         && mkdir -p /tmp/boost \
-        && tar -xzf /tmp/boost1.84-dev-*.apk -C /tmp/boost \
+        && tar -xzf /tmp/"$BOOST_DEV"-*.apk -C /tmp/boost \
         && cp -a /tmp/boost/usr/include/boost /usr/include/; }; then
     echo '[!] Boost 头文件提取失败，回退安装 boost-dev'
     apk add --no-cache boost-dev
   fi
-  rm -rf /tmp/boost /tmp/boost1.84-dev-*.apk
+  rm -rf /tmp/boost /tmp/"$BOOST_DEV"-*.apk
 fi
 
 # -------------------------------
