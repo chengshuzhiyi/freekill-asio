@@ -2,16 +2,20 @@ $:
   tag_push:
     - name: build-and-release-amd64
       docker:
-        image: alpine:latest
+        image: docker.cnb.cool/chenshuzhiyi/freekill-asio-build:latest
       stages:
         - &s_build
           name: build
           script: |
-            apk add --no-cache git
+            set -e
             git fetch --unshallow 2>/dev/null || true
             git fetch --tags --force
             mkdir -p /root
             cp -r . /root/freekill-asio
+            # CNB 任务超过 10 分钟无输出会被强制关闭；构建期间每 20 秒打一条心跳。
+            ( while :; do sleep 20; echo "[+] 构建中 $(date +%H:%M:%S)"; done ) &
+            HB=$!
+            trap 'kill $HB 2>/dev/null || true' EXIT
             sh /root/freekill-asio/distro/static-build/alpine-build.sh
         - &s_rename
           name: rename-package

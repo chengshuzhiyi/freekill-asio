@@ -29,10 +29,15 @@ echo '[+] 设置构建环境'
 # 安装系统依赖
 # -------------------------------
 echo '[+] 安装系统依赖'
-apk add git curl vim cmake build-base ca-certificates \
-  sqlite-dev readline-dev nlohmann-json spdlog-dev boost-dev openssl-dev \
-  readline-static ncurses-static sqlite-static \
-  openssl-libs-static zlib-static wget
+# 预构建镜像（distro/static-build/Dockerfile）已装好依赖时直接跳过
+if [ -f /etc/freekill-asio-build-deps ]; then
+  echo '[*] 构建镜像已预装系统依赖，跳过 apk'
+else
+  apk add --no-cache git curl vim cmake build-base ca-certificates \
+    sqlite-dev readline-dev nlohmann-json spdlog-dev boost-dev openssl-dev \
+    readline-static ncurses-static sqlite-static \
+    openssl-libs-static zlib-static wget
+fi
 
 # -------------------------------
 # 编译安装 libgit2（静态库）
