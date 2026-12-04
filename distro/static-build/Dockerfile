@@ -6,11 +6,11 @@
 #
 #  构建（在仓库根目录执行）：
 #    docker build -f distro/static-build/Dockerfile \
-#      -t docker.cnb.cool/chenshuzhiyi/freekill-asio-build:latest .
+#      -t docker.cnb.cool/chenshuzhiyi/freekill-asio/build-env:latest .
 #
 #  推送：
 #    docker login docker.cnb.cool -u cnb -p $CNB_TOKEN
-#    docker push docker.cnb.cool/chenshuzhiyi/freekill-asio-build:latest
+#    docker push docker.cnb.cool/chenshuzhiyi/freekill-asio/build-env:latest
 #
 #  国内网络默认走腾讯云镜像；如需官方源：
 #    docker build ... --build-arg APK_MIRROR= .
@@ -24,9 +24,12 @@ RUN if [ -n "$APK_MIRROR" ]; then \
     fi \
     && apk add --no-cache \
         git curl vim cmake build-base ca-certificates \
-        sqlite-dev readline-dev nlohmann-json spdlog-dev boost-dev openssl-dev \
+        sqlite-dev readline-dev nlohmann-json spdlog-dev openssl-dev \
         readline-static ncurses-static sqlite-static \
         openssl-libs-static zlib-static wget
+
+# boost-dev 依赖整套 Boost（41 个子包），解包很慢，单独一层便于失败后复用前面的缓存
+RUN apk add --no-cache boost-dev
 
 # 标记：alpine-build.sh 检测到该文件就跳过 apk 安装
 RUN touch /etc/freekill-asio-build-deps

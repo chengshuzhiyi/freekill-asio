@@ -1,8 +1,8 @@
-$:
+﻿$:
   tag_push:
     - name: build-and-release-amd64
       docker:
-        image: docker.cnb.cool/chenshuzhiyi/freekill-asio-build:latest
+        image: docker.cnb.cool/chenshuzhiyi/freekill-asio/build-env:latest
       stages:
         - &s_build
           name: build
@@ -60,7 +60,7 @@ $:
   web_trigger_build_release:
     - name: rebuild-amd64 (manual)
       docker:
-        image: docker.cnb.cool/chenshuzhiyi/freekill-asio-build:latest
+        image: docker.cnb.cool/chenshuzhiyi/freekill-asio/build-env:latest
       stages:
         - *s_build
         - *s_rename
@@ -82,7 +82,7 @@ $:
               - ./freekill-asio-static-*-amd64.tar.gz
 
   # 构建并推送静态构建环境镜像（首次部署或依赖变更后运行一次）
-  # 产物：docker.cnb.cool/<owner>/freekill-asio-build:latest
+  # 产物：docker.cnb.cool/<owner>/<repo>/build-env:latest
   web_trigger_build_image:
     - name: build-asio-image
       git:
@@ -93,14 +93,19 @@ $:
         - name: docker-build
           script: |
             set -eu
-            IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}/freekill-asio-build:latest"
+            IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}/build-env:latest"
             echo "[+] 构建镜像：$IMAGE"
-            docker build -f distro/static-build/Dockerfile -t "$IMAGE" .
+            # apk 解包 boost-dev 时 docker 可能长时间无输出，会被 CNB 判为静默超时；
+            # 构建/推送期间每 20 秒打一条心跳。
+            ( while :; do sleep 20; echo "[+] 镜像构建中 $(date +%H:%M:%S)"; done ) &
+            HB=$!
+            trap 'kill $HB 2>/dev/null || true' EXIT
+            docker build --progress=plain -f distro/static-build/Dockerfile -t "$IMAGE" .
             docker push "$IMAGE"
             echo "[+] 已推送 $IMAGE"
         - name: verify
           script: |
             set -eu
-            IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}/freekill-asio-build:latest"
+            IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}/build-env:latest"
             docker run --rm "$IMAGE" sh -c \
               'cmake --version | head -1 && apk info -e boost-dev && test -f /etc/freekill-asio-build-deps'
