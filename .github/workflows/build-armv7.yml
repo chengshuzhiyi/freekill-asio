@@ -18,7 +18,7 @@ jobs:
 
       - name: Keep action inputs under sudo
         run: |
-          echo 'Defaults env_keep += "INPUT_APK_TOOLS_URL INPUT_ARCH INPUT_BRANCH INPUT_EXTRA_KEYS INPUT_EXTRA_REPOSITORIES INPUT_MIRROR_URL INPUT_PACKAGES INPUT_SHELL_NAME INPUT_VOLUMES"' \
+          echo 'Defaults env_keep += "RUNNER_TEMP GITHUB_WORKSPACE GITHUB_OUTPUT GITHUB_PATH INPUT_APK_TOOLS_URL INPUT_ARCH INPUT_BRANCH INPUT_EXTRA_KEYS INPUT_EXTRA_REPOSITORIES INPUT_MIRROR_URL INPUT_PACKAGES INPUT_SHELL_NAME INPUT_VOLUMES"' \
             | sudo tee /etc/sudoers.d/99-setup-alpine >/dev/null
           sudo chmod 440 /etc/sudoers.d/99-setup-alpine
 
