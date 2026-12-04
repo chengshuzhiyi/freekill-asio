@@ -29,7 +29,7 @@ echo '[+] 设置构建环境'
 # 安装系统依赖
 # -------------------------------
 echo '[+] 安装系统依赖'
-# 预构建镜像（distro/static-build/Dockerfile）已装好依赖时直接跳过
+# 镜像已预装依赖时跳过
 if [ -f /etc/freekill-asio-build-deps ]; then
   echo '[*] 构建镜像已预装系统依赖，跳过 apk'
 else
@@ -38,8 +38,7 @@ else
     readline-static ncurses-static sqlite-static \
     openssl-libs-static zlib-static wget
 
-  # 只取 Boost 头文件：boost-dev 会连带 python3/icu/全部 boost 库，
-  # 在 CI 上解包要几十分钟，而源码只 include 头文件、不链接任何 boost 库。
+  # 只取 Boost 头文件，避免安装整套 Boost
   if ! { apk update \
         && rm -rf /tmp/boost /tmp/boost1.84-dev-*.apk \
         && apk fetch -o /tmp boost1.84-dev \

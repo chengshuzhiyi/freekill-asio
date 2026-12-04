@@ -2,7 +2,8 @@
   tag_push:
     - name: build-and-release-amd64
       docker:
-        image: alpine:latest
+        # 固定为 v0.1.22 使用的基础镜像
+        image: alpine:latest@sha256:3f4d6b32e26703c6082839234f43769d5046b3ac7c910033911d1e71d8cd630a
       stages:
         - &s_build
           name: build
@@ -12,6 +13,10 @@
             git fetch --tags --force
             mkdir -p /root
             cp -r . /root/freekill-asio
+            # 保活：CNB 10 分钟无输出会强制关闭任务
+            ( while :; do sleep 300; echo "[+] 仍在构建 $(date +%H:%M:%S)"; done ) &
+            HB=$!
+            trap 'kill $HB 2>/dev/null || true' EXIT
             sh /root/freekill-asio/distro/static-build/alpine-build.sh
         - &s_rename
           name: rename-package
@@ -56,7 +61,7 @@
   web_trigger_build_release:
     - name: rebuild-amd64 (manual)
       docker:
-        image: alpine:latest
+        image: alpine:latest@sha256:3f4d6b32e26703c6082839234f43769d5046b3ac7c910033911d1e71d8cd630a
       stages:
         - *s_build
         - *s_rename
@@ -77,8 +82,6 @@
             attachments:
               - ./freekill-asio-static-*-amd64.tar.gz
 
-  # 构建并推送静态构建环境镜像（首次部署或依赖变更后运行一次）
-  # 产物：docker.cnb.cool/<owner>/<repo>/build-env:latest
   web_trigger_build_image:
     - name: build-asio-image
       git:
@@ -91,6 +94,9 @@
             set -eu
             IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}/build-env:latest"
             echo "[+] 构建镜像：$IMAGE"
+            ( while :; do sleep 300; echo "[+] 仍在构建镜像 $(date +%H:%M:%S)"; done ) &
+            HB=$!
+            trap 'kill $HB 2>/dev/null || true' EXIT
             docker build --progress=plain -f distro/static-build/Dockerfile -t "$IMAGE" .
             docker push "$IMAGE"
             echo "[+] 已推送 $IMAGE"

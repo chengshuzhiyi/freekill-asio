@@ -17,7 +17,7 @@ branch:
             default: false
 
       - name: 构建 asio 镜像
-        description: 构建并推送静态构建环境镜像（CNB 构建机磁盘很慢，建议本地 build 后 push）
+        description: 构建并推送静态构建环境镜像
         event: web_trigger_build_image
         groupName: 维护
         permissions:
