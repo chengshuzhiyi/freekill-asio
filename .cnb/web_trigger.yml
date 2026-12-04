@@ -15,3 +15,11 @@ branch:
             description: 请确保对应的tag已存在
             type: switch
             default: false
+
+      - name: 构建 asio 镜像
+        description: 构建并推送静态构建环境镜像（首次部署或依赖变更后运行一次）
+        event: web_trigger_build_image
+        groupName: 维护
+        permissions:
+          roles:
+            - master
