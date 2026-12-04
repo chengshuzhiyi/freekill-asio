@@ -29,7 +29,7 @@ private:
   bool checkVersion();
 
   bool checkIfUuidNotBanned();
-  bool checkMd5();
+  bool checkPacks();
 
   std::string getBanExpire(std::map<std::string, std::string> &info);
 

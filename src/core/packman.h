@@ -4,7 +4,18 @@
 
 #include "c-wrapper.h"
 
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
 struct git_repository;
+
+struct PackInfo {
+  std::string name;
+  std::string url;
+  std::string hash;
+};
 
 class PackMan {
 
@@ -16,8 +27,16 @@ public:
   ~PackMan();
 
   std::vector<std::string> &getDisabledPacks();
-  const std::string &summary() const;
+  std::string summary() const;
   void refreshSummary();
+
+  // 所有已启用包的元信息（服务器通过玩家可见的下载来源）
+  std::vector<PackInfo> catalog() const;
+  std::optional<PackInfo> findPack(const std::string &name) const;
+  // 按名字挑出已安装的包
+  std::vector<PackInfo> packsFor(const std::vector<std::string> &names) const;
+  // 下发给客户端的包目录 CBOR，过滤掉内置包和 hiddenPacks
+  std::string clientCatalogCbor(const std::vector<std::string> &hiddenPacks) const;
   /*
   // server用不到loadSummary，但还是先留着
   void loadSummary(const QString &, bool useThread = false);
@@ -42,6 +61,8 @@ private:
   std::unique_ptr<Sqlite3> db;
   std::vector<std::string> disabled_packs;
 
+  mutable std::mutex m_mutex;
+  std::vector<PackInfo> m_catalog;
   std::string m_summary;
 
   struct GitRepo;

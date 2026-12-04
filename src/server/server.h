@@ -36,6 +36,10 @@ struct ServerConfig {
   std::string motd = "Welcome!";
   std::vector<std::string> hiddenPacks;
   std::vector<std::string> disabledFeatures;
+  // 进服前必须同步完成的扩展包（freekill-core 建议始终包含）
+  std::vector<std::string> requiredPacks;
+  // all: 沿用全量同步；required: 登录只同步 requiredPacks，其余按需
+  std::string packSyncMode = "all";
   bool enableWhitelist = false;
   int roomCountPerThread = 2000;
   int maxPlayersPerDevice = 1000;

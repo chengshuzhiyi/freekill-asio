@@ -10,6 +10,7 @@
 #include "network/client_socket.h"
 #include "network/router.h"
 #include "core/c-wrapper.h"
+#include "core/packman.h"
 
 #include <nlohmann/json.hpp>
 
@@ -137,7 +138,10 @@ void UserManager::processNewConnection(std::shared_ptr<ClientSocket> client) {
   });
 }
 
-void UserManager::createNewPlayer(std::shared_ptr<ClientSocket> client, std::string_view name, std::string_view avatar, int id, std::string_view uuid_str) {
+void UserManager::createNewPlayer(std::shared_ptr<ClientSocket> client, std::string_view name,
+                                  std::string_view avatar, int id, std::string_view uuid_str,
+                                  std::map<std::string, std::string> packManifest,
+                                  bool packManifestKnown) {
   // create new ServerPlayer and setup
   auto player = std::make_shared<ServerPlayer>();
   player->setState(Player::Online);
@@ -145,6 +149,7 @@ void UserManager::createNewPlayer(std::shared_ptr<ClientSocket> client, std::str
   player->setAvatar(std::string(avatar));
   player->setId(id);
   player->setUuid(std::string(uuid_str));
+  player->setPackManifest(std::move(packManifest), packManifestKnown);
   player->router().setSocket(client);
 
   spdlog::info("{}[/{}] logged in (uid={},connid={})",
@@ -218,6 +223,10 @@ void UserManager::setupPlayer(ServerPlayer &player, bool all_info) {
     std::string toSend(bin.begin(), bin.end());
 
     player.doNotify("SetServerSettings", toSend);
+
+    // 服务器可选扩展包目录，供客户端加入房间时判断缺包、以及设置页手动下载
+    player.doNotify("PackCatalog",
+      PackMan::instance().clientCatalogCbor(conf.hiddenPacks));
   }
 
   Server::instance().checkTitleRewards(player.getId());

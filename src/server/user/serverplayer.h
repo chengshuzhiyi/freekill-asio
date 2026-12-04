@@ -4,6 +4,9 @@
 
 #include "core/player.h"
 
+#include <map>
+#include <utility>
+
 struct Packet;
 class ClientSocket;
 class Router;
@@ -40,6 +43,11 @@ public:
   // std::string_view getPeerAddress() const;
   std::string_view getUuid() const;
   void setUuid(const std::string &uuid);
+
+  // 登录时客户端上报的已启用扩展包（name -> git hash）
+  const std::map<std::string, std::string> &getPackManifest() const;
+  bool isPackManifestKnown() const;
+  void setPackManifest(std::map<std::string, std::string> manifest, bool known);
 
   std::weak_ptr<RoomBase> getRoom() const;
   void setRoom(RoomBase &room);
@@ -89,6 +97,8 @@ private:
 
   int connId;
   std::string uuid_str;
+  std::map<std::string, std::string> packManifest;
+  bool packManifestKnown = false;
 
   int roomId;       // Room that player is in, maybe lobby
 

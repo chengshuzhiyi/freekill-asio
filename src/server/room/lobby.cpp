@@ -207,6 +207,9 @@ void Lobby::createRoom(ServerPlayer &sender, const Packet &packet) {
     auto room = sender.getRoom().lock();
     if (room && room->getId() == room_ptr->getId()) {
       removePlayer(sender);
+    } else {
+      // 创建者没有成功进房（例如缺少扩展包），回收这个空房间
+      rm.removeRoom(room_ptr->getId());
     }
   }
 }

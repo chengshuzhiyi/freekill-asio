@@ -471,6 +471,13 @@ void ServerConfig::loadConf(const char* jsonStr) {
   loadStrVec(banWords, "banWords");
   loadStrVec(hiddenPacks, "hiddenPacks");
   loadStrVec(disabledFeatures, "disabledFeatures");
+  loadStrVec(requiredPacks, "requiredPacks");
+
+  packSyncMode = root.value("packSyncMode", packSyncMode);
+  if (packSyncMode != "all" && packSyncMode != "required") {
+    spdlog::warn("Unknown packSyncMode '{}', falling back to 'all'", packSyncMode);
+    packSyncMode = "all";
+  }
 
   description         = root.value("description", description);
   iconUrl             = root.value("iconUrl", iconUrl);

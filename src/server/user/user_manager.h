@@ -2,6 +2,9 @@
 
 #pragma once
 
+#include <map>
+#include <string>
+
 class ClientSocket;
 class ServerPlayer;
 class AuthManager;
@@ -23,7 +26,10 @@ public:
 
   void processNewConnection(std::shared_ptr<ClientSocket> client);
 
-  void createNewPlayer(std::shared_ptr<ClientSocket> client, std::string_view name, std::string_view avatar, int id, std::string_view uuid_str);
+  void createNewPlayer(std::shared_ptr<ClientSocket> client, std::string_view name,
+                       std::string_view avatar, int id, std::string_view uuid_str,
+                       std::map<std::string, std::string> packManifest = {},
+                       bool packManifestKnown = false);
   ServerPlayer &createRobot();
 
   void setupPlayer(ServerPlayer &player, bool all_info = true);

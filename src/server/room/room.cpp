@@ -10,6 +10,7 @@
 #include "server/user/serverplayer.h"
 #include "server/user/user_manager.h"
 #include "core/c-wrapper.h"
+#include "core/packman.h"
 
 #include <nlohmann/json.hpp>
 
@@ -106,6 +107,7 @@ void Room::setSettings(const std::string_view &settings) {
   // settings要失效了 先清空两个view
   gameMode = "";
   password = "";
+  m_disabledPacks.clear();
   this->settings = settings;
 
   auto cbuf = (cbor_data)this->settings.data();
@@ -144,6 +146,70 @@ void Room::setSettings(const std::string_view &settings) {
   }
 
   cbor_decref(&settings_map);
+
+  // 记录房主禁用的扩展包，用于判断客户端进房前需要哪些包
+  try {
+    std::vector<uint8_t> bytes(this->settings.begin(), this->settings.end());
+    auto j = json::from_cbor(bytes, true, false);
+    if (j.is_object() && j.contains("disabledPack") && j["disabledPack"].is_array()) {
+      for (const auto &v : j["disabledPack"]) {
+        if (v.is_string()) m_disabledPacks.insert(v.get<std::string>());
+      }
+    }
+  } catch (...) {
+    m_disabledPacks.clear();
+  }
+}
+
+bool Room::checkPlayerPacks(ServerPlayer &player) {
+  auto &conf = Server::instance().config();
+  if (conf.packSyncMode != "required") return true;
+  // 人机、以及旧客户端（没有上报清单）不做拦截
+  if (player.getId() < 0 || !player.isPackManifestKnown()) return true;
+
+  static const std::set<std::string> builtinPkgs = {
+    "standard", "standard_cards", "maneuvering", "test"
+  };
+
+  json packs = json::array();
+  for (const auto &info : PackMan::instance().catalog()) {
+    if (builtinPkgs.contains(info.name)) continue;
+    if (find(conf.hiddenPacks, info.name) != conf.hiddenPacks.end()) continue;
+    if (m_disabledPacks.contains(info.name)) continue;
+
+    const auto &manifest = player.getPackManifest();
+    auto it = manifest.find(info.name);
+    if (it == manifest.end() || it->second != info.hash) {
+      packs.push_back({
+        { "name", info.name },
+        { "url", info.url },
+        { "hash", info.hash },
+      });
+    }
+  }
+
+  if (packs.empty()) return true;
+
+  auto bin = json::to_cbor(json {
+    { "roomId", id },
+    { "packs", packs },
+  });
+  player.doNotify("MissingPacks", std::string(bin.begin(), bin.end()));
+  return false;
+}
+
+bool Room::checkAllPlayersPacks(ServerPlayer *requester) {
+  auto &um = Server::instance().user_manager();
+  bool allOk = true;
+  for (auto connId : players) {
+    auto p = um.findPlayerByConnId(connId).lock();
+    if (!p || !p->isOnline()) continue;
+    if (!checkPlayerPacks(*p)) allOk = false;
+  }
+  if (!allOk && requester) {
+    requester->doNotify("ErrorMsg", "Some players are missing expansion packs!");
+  }
+  return allOk;
 }
 
 bool Room::isAbandoned() const {
@@ -1138,6 +1204,8 @@ void Room::switchToObserver(ServerPlayer &player, const Packet &) {
 
 void Room::ready(ServerPlayer &player, const Packet &) {
   if (isStarted() || hasObserver(player) || find(players,player.getConnId())==players.end()) return;
+  // 准备时检查扩展包，缺包则保持未准备并提示下载
+  if (!player.isReady() && !checkPlayerPacks(player)) return;
   setPlayerReady(player, !player.isReady());
 }
 
@@ -1151,6 +1219,9 @@ void Room::startGame(ServerPlayer &player, const Packet &) {
       p->emitKicked();
     }
   } else {
+    // 开始游戏前再检查一次，缺包的玩家会收到 MissingPacks，房间不会开始
+    if (!isFull() || isStarted()) return;
+    if (!checkAllPlayersPacks(&player)) return;
     manuallyStart();
   }
 }

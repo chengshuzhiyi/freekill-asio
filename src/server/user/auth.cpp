@@ -35,10 +35,36 @@ struct AuthManagerPrivate {
     md5 = "";
     version = "unknown";
     uuid = "";
+    global_md5 = "";
+    has_manifest = false;
+    manifest.clear();
   }
 
   bool is_valid() {
     return current_idx == 5;
+  }
+
+  // 新客户端把 md5 字段编码为 "FKPKG1:<全局md5>:<json清单>"
+  // 旧客户端仍是纯 md5，此时 has_manifest 保持 false
+  void parseManifest() {
+    static constexpr std::string_view prefix = "FKPKG1:";
+    if (!md5.starts_with(prefix)) return;
+
+    auto rest = md5.substr(prefix.size());
+    auto sep = rest.find(':');
+    if (sep == std::string_view::npos || sep == 0) return;
+
+    global_md5 = std::string(rest.substr(0, sep));
+
+    auto doc = json::parse(std::string(rest.substr(sep + 1)), nullptr, false);
+    if (doc.is_discarded() || !doc.is_array()) return;
+
+    for (auto &e : doc) {
+      if (!e.is_object() || !e.contains("name") || !e.contains("hash")) continue;
+      if (!e["name"].is_string() || !e["hash"].is_string()) continue;
+      manifest[e["name"].get<std::string>()] = e["hash"].get<std::string>();
+    }
+    has_manifest = true;
   }
 
   void handle(cbor_data data, size_t sz) {
@@ -73,6 +99,11 @@ struct AuthManagerPrivate {
   std::string_view md5;
   std::string_view version;
   std::string_view uuid;
+
+  // 包同步
+  std::string global_md5;
+  bool has_manifest = false;
+  std::map<std::string, std::string> manifest;
 
   // parsing
   int current_idx;
@@ -142,14 +173,15 @@ void AuthManager::processNewConnection(std::shared_ptr<ClientSocket> conn, Packe
   if (!loadSetupData(packet)) { return; }
   if (!checkVersion()) { return; }
   if (!checkIfUuidNotBanned()) { return; }
-  if (!checkMd5()) { return; }
+  if (!checkPacks()) { return; }
 
   auto obj = checkPassword();
   if (obj.empty()) return;
 
   int id = atoi(obj["id"].c_str());
   updateUserLoginData(id);
-  user_manager.createNewPlayer(conn, p_ptr->name, obj["avatar"], id, p_ptr->uuid);
+  user_manager.createNewPlayer(conn, p_ptr->name, obj["avatar"], id, p_ptr->uuid,
+                               p_ptr->manifest, p_ptr->has_manifest);
 }
 
 static struct cbor_callbacks callbacks = cbor_empty_callbacks;
@@ -194,6 +226,8 @@ bool AuthManager::loadSetupData(const Packet &packet) {
   if (!p_ptr->is_valid()) {
     goto FAIL;
   }
+
+  p_ptr->parseManifest();
 
   return true;
 
@@ -249,16 +283,60 @@ bool AuthManager::checkIfUuidNotBanned() {
   return false;
 }
 
-bool AuthManager::checkMd5() {
+bool AuthManager::checkPacks() {
   auto &server = Server::instance();
-  auto md5_str = p_ptr->md5;
+  auto client = p_ptr->client.lock();
+  if (!client) return false;
 
-  if (server.getMd5() != md5_str) {
-    if (auto client = p_ptr->client.lock()) {
-      server.sendEarlyPacket(*client, "ErrorMsg", "MD5 check failed!");
-      server.sendEarlyPacket(*client, "UpdatePackage", PackMan::instance().summary());
-      client->disconnectFromHost("md5 mismatch");
+  auto &conf = server.config();
+  auto &packman = PackMan::instance();
+
+  // 新客户端 + required 模式：只校验配置中列出的必需包
+  if (p_ptr->has_manifest && conf.packSyncMode == "required") {
+    std::vector<std::string> missing;
+    for (const auto &name : conf.requiredPacks) {
+      auto info = packman.findPack(name);
+      if (!info) {
+        spdlog::warn("required pack '{}' is not installed on this server", name);
+        continue;
+      }
+      auto it = p_ptr->manifest.find(name);
+      if (it == p_ptr->manifest.end() || it->second != info->hash) {
+        missing.push_back(name);
+      }
     }
+
+    if (missing.empty()) return true;
+
+    json packs = json::array();
+    for (const auto &p : packman.packsFor(missing)) {
+      packs.push_back({
+        { "name", p.name },
+        { "url", p.url },
+        { "hash", p.hash },
+      });
+    }
+    auto bin = json::to_cbor(json {
+      { "mode", "required" },
+      { "packs", packs },
+    });
+
+    server.sendEarlyPacket(*client, "ErrorMsg",
+      "Missing required expansion packs. Please download them and reconnect.");
+    server.sendEarlyPacket(*client, "UpdatePackage", std::string(bin.begin(), bin.end()));
+    client->disconnectFromHost("missing required packs");
+    return false;
+  }
+
+  // 旧客户端，或 all 模式：保持原有的全局 MD5 校验
+  std::string client_md5 = p_ptr->has_manifest
+    ? p_ptr->global_md5
+    : std::string(p_ptr->md5);
+
+  if (server.getMd5() != client_md5) {
+    server.sendEarlyPacket(*client, "ErrorMsg", "MD5 check failed!");
+    server.sendEarlyPacket(*client, "UpdatePackage", packman.summary());
+    client->disconnectFromHost("md5 mismatch");
     return false;
   }
 

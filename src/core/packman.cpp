@@ -3,6 +3,7 @@
 #include <git2.h>
 #include <git2/errors.h>
 #include <algorithm>
+#include <set>
 #include <string>
 #include "core/packman.h"
 #include "core/c-wrapper.h"
@@ -52,7 +53,8 @@ std::vector<std::string> &PackMan::getDisabledPacks() {
   return disabled_packs;
 }
 
-const std::string &PackMan::summary() const {
+std::string PackMan::summary() const {
+  std::lock_guard lock(m_mutex);
   return m_summary;
 }
 
@@ -60,16 +62,70 @@ void PackMan::refreshSummary() {
   auto data = db->select("SELECT name, url, hash FROM packages WHERE enabled = 1;");
 
   json arr = json::array();
+  std::vector<PackInfo> catalog;
+  catalog.reserve(data.size());
   for (const auto &mp : data) {
     arr.push_back({
       { "name", mp.at("name") },
       { "hash", mp.at("hash") },
       { "url", mp.at("url") },
     });
+    catalog.push_back({
+      mp.at("name"),
+      mp.at("url"),
+      mp.at("hash"),
+    });
   }
 
   auto bin = json::to_cbor(arr);
+  std::lock_guard lock(m_mutex);
+  m_catalog = std::move(catalog);
   m_summary = std::string(bin.begin(), bin.end());
+}
+
+std::vector<PackInfo> PackMan::catalog() const {
+  std::lock_guard lock(m_mutex);
+  return m_catalog;
+}
+
+std::optional<PackInfo> PackMan::findPack(const std::string &name) const {
+  std::lock_guard lock(m_mutex);
+  for (const auto &p : m_catalog) {
+    if (p.name == name) return p;
+  }
+  return std::nullopt;
+}
+
+std::vector<PackInfo> PackMan::packsFor(const std::vector<std::string> &names) const {
+  auto all = catalog();
+  std::vector<PackInfo> ret;
+  for (const auto &name : names) {
+    for (const auto &p : all) {
+      if (p.name != name) continue;
+      ret.push_back(p);
+      break;
+    }
+  }
+  return ret;
+}
+
+std::string PackMan::clientCatalogCbor(const std::vector<std::string> &hiddenPacks) const {
+  static const std::set<std::string> builtinPkgs = {
+    "standard", "standard_cards", "maneuvering", "test"
+  };
+
+  json arr = json::array();
+  for (const auto &p : catalog()) {
+    if (builtinPkgs.contains(p.name)) continue;
+    if (std::ranges::find(hiddenPacks, p.name) != hiddenPacks.end()) continue;
+    arr.push_back({
+      { "name", p.name },
+      { "url", p.url },
+      { "hash", p.hash },
+    });
+  }
+  auto bin = json::to_cbor(arr);
+  return std::string(bin.begin(), bin.end());
 }
 
 // RAII wrapper for libgit2 git_repository

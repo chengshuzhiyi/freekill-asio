@@ -62,6 +62,19 @@ void ServerPlayer::setAvatar(const std::string &avatar) {
   this->avatar = avatar;
 }
 
+const std::map<std::string, std::string> &ServerPlayer::getPackManifest() const {
+  return packManifest;
+}
+
+bool ServerPlayer::isPackManifestKnown() const {
+  return packManifestKnown;
+}
+
+void ServerPlayer::setPackManifest(std::map<std::string, std::string> manifest, bool known) {
+  packManifest = std::move(manifest);
+  packManifestKnown = known;
+}
+
 bool ServerPlayer::isOnline() const {
   return m_router->getSocket() != nullptr;
 }

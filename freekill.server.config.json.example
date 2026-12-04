@@ -6,6 +6,10 @@
   "tempBanTime": 20,
   "motd": "Welcome!",
   "hiddenPacks": [],
+  "packSyncMode": "required",
+  "requiredPacks": [
+    "freekill-core"
+  ],
   "disabledFeatures": [
     "AddRobot"
   ],

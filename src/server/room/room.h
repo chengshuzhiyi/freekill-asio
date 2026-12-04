@@ -7,6 +7,8 @@
 #include <unordered_map>
 #include <chrono>
 #include <optional>
+#include <set>
+#include <string>
 
 struct PendingInvite {
   int inviterId;
@@ -138,6 +140,7 @@ private:
   std::string settings;
   std::string gameMode;
   std::string password;
+  std::set<std::string> m_disabledPacks;
 
   // id[]
   std::vector<int> rejected_players;
@@ -169,6 +172,11 @@ private:
 
   void setPlayerReady(ServerPlayer &, bool ready);
   void updateOwnerKickDeadline(bool reset = false);
+
+  // 返回 false 表示玩家缺包，已经向该玩家发送 MissingPacks
+  bool checkPlayerPacks(ServerPlayer &player);
+  // 检查所有参与者，缺包的玩家会收到 MissingPacks
+  bool checkAllPlayersPacks(ServerPlayer *requester = nullptr);
 
   void quitRoom(ServerPlayer &, const Packet &);
   void addRobotRequest(ServerPlayer &, const Packet &);
