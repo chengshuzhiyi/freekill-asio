@@ -100,6 +100,7 @@ public:
   std::vector<std::shared_ptr<RoomThread>> getThreads() const;
 
   void broadcast(const std::string_view &command, const std::string_view &jsonData);
+  void broadcastPackCatalog();
 
   const ServerConfig &config() const;
   void reloadConfig();

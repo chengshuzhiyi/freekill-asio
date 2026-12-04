@@ -161,39 +161,38 @@ void Room::setSettings(const std::string_view &settings) {
   }
 }
 
-bool Room::checkPlayerPacks(ServerPlayer &player) {
+bool Room::checkPlayerPacks(ServerPlayer &player, std::string_view reason) {
   auto &conf = Server::instance().config();
   if (conf.packSyncMode != "required") return true;
   // 人机、以及旧客户端（没有上报清单）不做拦截
   if (player.getId() < 0 || !player.isPackManifestKnown()) return true;
 
-  static const std::set<std::string> builtinPkgs = {
-    "standard", "standard_cards", "maneuvering", "test"
-  };
+  auto &packman = PackMan::instance();
+  auto required = packman.requiredPacksForRoom(
+      gameMode, m_disabledPacks, conf.hiddenPacks, conf.requiredPacks);
 
+  const auto &manifest = player.getPackManifest();
   json packs = json::array();
-  for (const auto &info : PackMan::instance().catalog()) {
-    if (builtinPkgs.contains(info.name)) continue;
-    if (find(conf.hiddenPacks, info.name) != conf.hiddenPacks.end()) continue;
-    if (m_disabledPacks.contains(info.name)) continue;
-
-    const auto &manifest = player.getPackManifest();
+  for (const auto &info : required) {
     auto it = manifest.find(info.name);
-    if (it == manifest.end() || it->second != info.hash) {
-      packs.push_back({
-        { "name", info.name },
-        { "url", info.url },
-        { "hash", info.hash },
-      });
+    bool installed = (it != manifest.end());
+    if (!installed || it->second != info.hash) {
+      bool isReq = find(conf.requiredPacks, info.name) != conf.requiredPacks.end();
+      packs.push_back(packman.packEntryJson(info, installed, isReq));
     }
   }
 
   if (packs.empty()) return true;
 
-  auto bin = json::to_cbor(json {
+  json payload = {
     { "roomId", id },
+    { "gameMode", gameMode },
     { "packs", packs },
-  });
+  };
+  if (!reason.empty()) {
+    payload["reason"] = std::string(reason);
+  }
+  auto bin = json::to_cbor(payload);
   player.doNotify("MissingPacks", std::string(bin.begin(), bin.end()));
   return false;
 }
@@ -204,7 +203,12 @@ bool Room::checkAllPlayersPacks(ServerPlayer *requester) {
   for (auto connId : players) {
     auto p = um.findPlayerByConnId(connId).lock();
     if (!p || !p->isOnline()) continue;
-    if (!checkPlayerPacks(*p)) allOk = false;
+    if (!checkPlayerPacks(*p, "start_game")) {
+      if (p->isReady()) {
+        setPlayerReady(*p, false);
+      }
+      allOk = false;
+    }
   }
   if (!allOk && requester) {
     requester->doNotify("ErrorMsg", "Some players are missing expansion packs!");
@@ -348,6 +352,8 @@ void Room::createRunnedPlayer(ServerPlayer &player, std::shared_ptr<ClientSocket
   runner->setScreenName(std::string(player.getScreenName()));
   runner->setAvatar(std::string(player.getAvatar()));
   runner->setId(player.getId());
+  runner->setUuid(std::string(player.getUuid()));
+  runner->setPackManifest(player.getPackManifest(), player.isPackManifestKnown());
   runner->getRouter().setSocket(socket);
   auto gamedata = player.getGameData();
   runner->setGameData(gamedata[0], gamedata[1], gamedata[2]);
@@ -439,6 +445,11 @@ static cbor_item_t* make_cbor_int(int val) {
 void Room::addObserver(ServerPlayer &player) {
   if (isRejected(player)) {
     player.doNotify("ErrorMsg", "rejected your demand of joining room");
+    return;
+  }
+
+  // 对局已开始时，观战前必须先校验资源完整性，避免进入对局后因缺包持续报错
+  if (isStarted() && !checkPlayerPacks(player, "observe")) {
     return;
   }
 
@@ -535,6 +546,9 @@ void Room::addObserver(ServerPlayer &player) {
     if (owner) {
       player.doNotify("RoomOwner", Cbor::encodeArray({ owner->getId() }));
     }
+
+    // 赛前旁观允许先进房，同时主动检查是否缺包并提前弹窗提示下载
+    (void)checkPlayerPacks(player, "observe_waiting");
   }
 }
 
@@ -1133,6 +1147,15 @@ void Room::changeRoom(ServerPlayer &player, const Packet &packet) {
     auto p = um.findPlayerByConnId(pid).lock();
     if (!p) continue;
     p->setReady(false);
+    if (p->isOnline() && p->getId() > 0) {
+      (void)checkPlayerPacks(*p, "room_changed");
+    }
+  }
+  for (auto obsConnId : observers) {
+    auto obs = um.findPlayerByConnId(obsConnId).lock();
+    if (obs && obs->isOnline() && obs->getId() > 0) {
+      (void)checkPlayerPacks(*obs, "room_changed");
+    }
   }
   updateOwnerKickDeadline(true);
 }
@@ -1205,7 +1228,7 @@ void Room::switchToObserver(ServerPlayer &player, const Packet &) {
 void Room::ready(ServerPlayer &player, const Packet &) {
   if (isStarted() || hasObserver(player) || find(players,player.getConnId())==players.end()) return;
   // 准备时检查扩展包，缺包则保持未准备并提示下载
-  if (!player.isReady() && !checkPlayerPacks(player)) return;
+  if (!player.isReady() && !checkPlayerPacks(player, "ready")) return;
   setPlayerReady(player, !player.isReady());
 }
 
@@ -1219,9 +1242,23 @@ void Room::startGame(ServerPlayer &player, const Packet &) {
       p->emitKicked();
     }
   } else {
-    // 开始游戏前再检查一次，缺包的玩家会收到 MissingPacks，房间不会开始
+    // 开始游戏前再检查一次，缺包的玩家会取消准备并收到 MissingPacks，房间不会开始
     if (!isFull() || isStarted()) return;
     if (!checkAllPlayersPacks(&player)) return;
+
+    // 赛前旁观者若仍缺少房间所需扩展包，则先移回大厅并提示下载，避免开局瞬间客户端报错，且不阻塞正常开局
+    auto &um = Server::instance().user_manager();
+    auto lobby = Server::instance().room_manager().lobby().lock();
+    auto obClone = observers;
+    for (auto obsConnId : obClone) {
+      auto obs = um.findPlayerByConnId(obsConnId).lock();
+      if (!obs || !obs->isOnline()) continue;
+      if (!checkPlayerPacks(*obs, "observe")) {
+        removeObserver(*obs);
+        if (lobby) lobby->addPlayer(*obs);
+      }
+    }
+
     manuallyStart();
   }
 }

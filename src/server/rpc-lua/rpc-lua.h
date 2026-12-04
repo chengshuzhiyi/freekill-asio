@@ -4,6 +4,9 @@
 
 #include "server/rpc-lua/jsonrpc.h"
 
+#include <optional>
+#include <string>
+
 class RpcLua {
 public:
   using io_context = boost::asio::io_context;
@@ -17,6 +20,11 @@ public:
   ~RpcLua();
 
   void call(const char *func_name, JsonRpc::JsonRpcParam param1 = nullptr,
+    JsonRpc::JsonRpcParam param2 = nullptr,
+    JsonRpc::JsonRpcParam param3 = nullptr);
+
+  std::optional<std::string> callString(const char *func_name,
+    JsonRpc::JsonRpcParam param1 = nullptr,
     JsonRpc::JsonRpcParam param2 = nullptr,
     JsonRpc::JsonRpcParam param3 = nullptr);
 
@@ -35,7 +43,8 @@ private:
     WaitForNotification,
     WaitForResponse,
   };
-  void wait(WaitType waitType, const char *method, int id);
+  void wait(WaitType waitType, const char *method, int id,
+            JsonRpc::JsonRpcParam *outResult = nullptr);
 
   enum { max_length = 32768 };
   char buffer[max_length];

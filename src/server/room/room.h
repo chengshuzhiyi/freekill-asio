@@ -174,8 +174,8 @@ private:
   void updateOwnerKickDeadline(bool reset = false);
 
   // 返回 false 表示玩家缺包，已经向该玩家发送 MissingPacks
-  bool checkPlayerPacks(ServerPlayer &player);
-  // 检查所有参与者，缺包的玩家会收到 MissingPacks
+  bool checkPlayerPacks(ServerPlayer &player, std::string_view reason = "");
+  // 检查所有参与者，缺包的玩家会取消准备并收到 MissingPacks
   bool checkAllPlayersPacks(ServerPlayer *requester = nullptr);
 
   void quitRoom(ServerPlayer &, const Packet &);

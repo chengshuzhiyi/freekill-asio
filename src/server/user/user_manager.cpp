@@ -119,6 +119,17 @@ void UserManager::processNewConnection(std::shared_ptr<ClientSocket> client) {
     return;
   }
 
+  // 协议能力协商：在 NetworkDelayTest 之前告知支持按需同步。
+  // 旧客户端会安全忽略未知通知并继续发送纯 md5；新客户端据此仅在支持该协议的服务端启用 FKPKG1。
+  if (server.config().packSyncMode == "required") {
+    auto capBin = json::to_cbor(json {
+      { "packSync", 1 },
+      { "packSyncMode", server.config().packSyncMode },
+    });
+    server.sendEarlyPacket(*client, "ServerCapabilities",
+      std::string_view(reinterpret_cast<const char *>(capBin.data()), capBin.size()));
+  }
+
   // network delay test
   server.sendEarlyPacket(*client, "NetworkDelayTest", m_auth->getPublicKeyCbor());
   client->set_message_got_callback([this, client](Packet &p) {
@@ -224,9 +235,11 @@ void UserManager::setupPlayer(ServerPlayer &player, bool all_info) {
 
     player.doNotify("SetServerSettings", toSend);
 
-    // 服务器可选扩展包目录，供客户端加入房间时判断缺包、以及设置页手动下载
-    player.doNotify("PackCatalog",
-      PackMan::instance().clientCatalogCbor(conf.hiddenPacks));
+    // 仅在按需同步模式且客户端支持新协议时下发服务器扩展包目录，兼容旧客户端与全量同步服务端
+    if (conf.packSyncMode == "required" && player.isPackManifestKnown()) {
+      player.doNotify("PackCatalog",
+        PackMan::instance().clientCatalogCbor(conf.hiddenPacks, conf.requiredPacks));
+    }
   }
 
   Server::instance().checkTitleRewards(player.getId());

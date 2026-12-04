@@ -2,6 +2,7 @@
 
 #include "server/gamelogic/roomthread.h"
 #include "server/server.h"
+#include "core/packman.h"
 // #include "core/util.h"
 #include "core/c-wrapper.h"
 // #include "server/rpc-lua/rpc-lua.h"
@@ -34,6 +35,17 @@ RoomThread::RoomThread(asio::io_context &main_ctx) : io_ctx {},
   // 在run中创建，这样就能在接下来的exec中处理事件了
   // 这集可以直接在构造函数创了 Qt故事里面是为了绑定到新线程对应的eventLoop
   L = std::make_unique<RpcLua>(io_ctx);
+
+  // 首个匹配当前 md5 的 Lua 进程启动后，拉取一次完整扩展包元信息供按需同步使用
+  if (!PackMan::instance().hasMetadata() && md5 == server.getMd5()) {
+    auto metaJson = L->callString("GetPackMetadata");
+    if (metaJson && !metaJson->empty()) {
+      PackMan::instance().setMetadataFromJson(*metaJson);
+      asio::post(main_ctx, [] {
+        Server::instance().broadcastPackCatalog();
+      });
+    }
+  }
 
   push_request_callback = [&](const std::string msg) {
     // spdlog::debug("--> PushRequest {}" , msg);

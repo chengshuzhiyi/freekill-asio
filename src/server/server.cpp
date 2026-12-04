@@ -134,8 +134,10 @@ bool Server::listen(io_context &io_ctx, tcp::endpoint end, udp::endpoint uend) {
   this->gamedb = std::make_unique<DbThread>(*main_io_ctx, std::move(gamedb));
   this->gamedb->start();
 
-  // 预热 RoomThread
-  const int prewarmCount = config().prewarmThreads;
+  // 预热 RoomThread；required 模式下即使 prewarmThreads=0 也预热 1 个线程以尽早提供完整包目录元信息
+  const int prewarmCount = config().prewarmThreads > 0
+    ? config().prewarmThreads
+    : (config().packSyncMode == "required" ? 1 : 0);
   if (prewarmCount > 0) {
     spdlog::info("[Prewarm] 开始在后台预创建 {} 个 RoomThread", prewarmCount);
     prewarmThreads(prewarmCount);
@@ -451,6 +453,17 @@ void Server::broadcast(const std::string_view &command, const std::string_view &
   }
 }
 
+void Server::broadcastPackCatalog() {
+  auto &conf = config();
+  if (conf.packSyncMode != "required") return;
+  auto cbor = PackMan::instance().clientCatalogCbor(conf.hiddenPacks, conf.requiredPacks);
+  for (auto &[_, p] : user_manager().getPlayers()) {
+    if (p && p->isOnline() && p->isPackManifestKnown()) {
+      p->doNotify("PackCatalog", cbor);
+    }
+  }
+}
+
 void ServerConfig::loadConf(const char* jsonStr) {
   json root;
 
@@ -624,13 +637,19 @@ void Server::refreshMd5() {
 void Server::_refreshMd5() {
   md5 = calcFileMD5();
 
+  PackMan::instance().clearMetadata();
   PackMan::instance().refreshSummary();
 
-  // 启动时若因核心包未安装而跳过了预热，装完包后在这里补上。
-  // 已有的健康线程不会被重复创建，prewarmThreads 内部也已做幂等判断。
-  if (m_prewarm_tasks.empty() && !m_shutting_down.load()
-    && config().prewarmThreads > 0) {
-    prewarmThreads(config().prewarmThreads);
+  // 启动时若因核心包未安装而跳过了预热，或扩展包刚更新需要重建元信息，在这里补上。
+  if (main_io_ctx && !m_shutting_down.load()) {
+    const int desiredPrewarm = config().prewarmThreads > 0
+      ? config().prewarmThreads
+      : (config().packSyncMode == "required" ? 1 : 0);
+    if (m_prewarm_tasks.empty() && desiredPrewarm > 0) {
+      prewarmThreads(desiredPrewarm);
+    } else if (config().packSyncMode == "required" && !PackMan::instance().hasMetadata() && canPrewarm()) {
+      prewarmThreads(1);
+    }
   }
 
   auto &rm = room_manager();

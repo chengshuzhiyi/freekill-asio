@@ -552,6 +552,7 @@ std::map<std::string, std::string> AuthManager::checkPassword() {
 
     if (player->insideGame()) {
       updateUserLoginData(player->getId());
+      player->setPackManifest(p_ptr->manifest, p_ptr->has_manifest);
       spdlog::info("{}[/{}] reconnected (uid={},connid={})",
                    player->getScreenName(), client->peerAddress(), player->getId(), player->getConnId());
       player->reconnect(client);

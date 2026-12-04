@@ -3,6 +3,7 @@
 #include <git2.h>
 #include <git2/errors.h>
 #include <algorithm>
+#include <queue>
 #include <set>
 #include <string>
 #include "core/packman.h"
@@ -109,23 +110,417 @@ std::vector<PackInfo> PackMan::packsFor(const std::vector<std::string> &names) c
   return ret;
 }
 
-std::string PackMan::clientCatalogCbor(const std::vector<std::string> &hiddenPacks) const {
+void PackMan::clearMetadata() {
+  std::lock_guard lock(m_mutex);
+  m_hasMetadata = false;
+  m_extensions.clear();
+  m_pkgToExt.clear();
+  m_modeToExt.clear();
+  m_modeToBoardGame.clear();
+  m_boardGameToExts.clear();
+  m_modeDisabledPkgs.clear();
+  m_cardPackExtsOrdered.clear();
+}
+
+bool PackMan::hasMetadata() const {
+  std::lock_guard lock(m_mutex);
+  return m_hasMetadata;
+}
+
+void PackMan::setMetadataFromJson(const std::string &jsonStr) {
+  auto doc = json::parse(jsonStr, nullptr, false);
+  if (doc.is_discarded() || !doc.is_object()) {
+    spdlog::warn("Failed to parse pack metadata JSON from Lua");
+    return;
+  }
+
+  std::map<std::string, ExtMeta> extensions;
+  std::map<std::string, std::string> pkgToExt;
+  std::map<std::string, std::string> modeToExt;
+  std::map<std::string, std::string> modeToBoardGame;
+  std::map<std::string, std::set<std::string>> boardGameToExts;
+  std::map<std::string, std::set<std::string>> modeDisabledPkgs;
+  std::vector<std::string> cardPackExtsOrdered;
+
+  auto getStr = [](const json &obj, const char *key) -> std::string {
+    if (obj.contains(key) && obj[key].is_string()) {
+      return obj[key].get<std::string>();
+    }
+    return "";
+  };
+
+  if (doc.contains("extensions") && doc["extensions"].is_object()) {
+    for (auto &[extName, jext] : doc["extensions"].items()) {
+      if (!jext.is_object()) continue;
+      ExtMeta meta;
+      meta.name = getStr(jext, "name");
+      if (meta.name.empty()) meta.name = extName;
+      meta.label = getStr(jext, "label");
+      meta.labelEn = getStr(jext, "labelEn");
+      meta.hasCardPack = jext.value("hasCardPack", false);
+      meta.cardPackOrder = jext.value("cardPackOrder", -1);
+      meta.hasGlobalSkills = jext.value("hasGlobalSkills", false);
+
+      if (jext.contains("boardGames") && jext["boardGames"].is_array()) {
+        for (const auto &v : jext["boardGames"]) {
+          if (v.is_string()) {
+            auto bg = v.get<std::string>();
+            meta.boardGames.push_back(bg);
+            if (bg != "lunarltk") {
+              boardGameToExts[bg].insert(meta.name);
+            }
+          }
+        }
+      }
+      if (jext.contains("deps") && jext["deps"].is_array()) {
+        for (const auto &v : jext["deps"]) {
+          if (v.is_string()) meta.deps.push_back(v.get<std::string>());
+        }
+      }
+      if (jext.contains("packages") && jext["packages"].is_array()) {
+        for (const auto &jp : jext["packages"]) {
+          if (!jp.is_object()) continue;
+          SubPackMeta sp;
+          sp.name = getStr(jp, "name");
+          if (sp.name.empty()) continue;
+          sp.label = getStr(jp, "label");
+          sp.labelEn = getStr(jp, "labelEn");
+          sp.type = getStr(jp, "type");
+          if (sp.type.empty()) sp.type = "special";
+          sp.generalCount = jp.value("generalCount", 0);
+          sp.cardCount = jp.value("cardCount", 0);
+          pkgToExt[sp.name] = meta.name;
+          meta.packages.push_back(std::move(sp));
+        }
+      }
+      if (jext.contains("modes") && jext["modes"].is_array()) {
+        for (const auto &jm : jext["modes"]) {
+          if (!jm.is_object()) continue;
+          ModeMeta mm;
+          mm.name = getStr(jm, "name");
+          if (mm.name.empty()) continue;
+          mm.label = getStr(jm, "label");
+          mm.labelEn = getStr(jm, "labelEn");
+          mm.gameName = getStr(jm, "gameName");
+          if (mm.gameName.empty()) mm.gameName = "lunarltk";
+          mm.minPlayer = jm.value("minPlayer", 1);
+          mm.maxPlayer = jm.value("maxPlayer", 10);
+          if (jm.contains("playerNums") && jm["playerNums"].is_array()) {
+            for (const auto &n : jm["playerNums"]) {
+              if (n.is_number_integer()) mm.playerNums.push_back(n.get<int>());
+            }
+          }
+          if (mm.gameName != "lunarltk") {
+            boardGameToExts[mm.gameName].insert(meta.name);
+          }
+          meta.modes.push_back(std::move(mm));
+        }
+      }
+
+      extensions.emplace(meta.name, std::move(meta));
+    }
+  }
+
+  if (doc.contains("modeToExt") && doc["modeToExt"].is_object()) {
+    for (auto &[m, v] : doc["modeToExt"].items()) {
+      if (v.is_string()) modeToExt[m] = v.get<std::string>();
+    }
+  }
+  if (doc.contains("modeToBoardGame") && doc["modeToBoardGame"].is_object()) {
+    for (auto &[m, v] : doc["modeToBoardGame"].items()) {
+      if (v.is_string()) modeToBoardGame[m] = v.get<std::string>();
+    }
+  }
+  if (doc.contains("modeDisabled") && doc["modeDisabled"].is_object()) {
+    for (auto &[m, arr] : doc["modeDisabled"].items()) {
+      if (!arr.is_array()) continue;
+      auto &s = modeDisabledPkgs[m];
+      for (const auto &v : arr) {
+        if (v.is_string()) s.insert(v.get<std::string>());
+      }
+    }
+  }
+  if (doc.contains("cardPackExtsOrdered") && doc["cardPackExtsOrdered"].is_array()) {
+    for (const auto &v : doc["cardPackExtsOrdered"]) {
+      if (v.is_string()) cardPackExtsOrdered.push_back(v.get<std::string>());
+    }
+  }
+
+  // 将依赖某个独立桌游的 DLC / 补充包自动归属到对应桌游（如 dr-marvel-* -> drmarvel）
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (const auto &[extName, meta] : extensions) {
+      for (const auto &dep : meta.deps) {
+        for (auto &[bgName, extSet] : boardGameToExts) {
+          if (bgName == "lunarltk") continue;
+          if (extSet.contains(dep) && !extSet.contains(extName)) {
+            extSet.insert(extName);
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+
+  std::lock_guard lock(m_mutex);
+  m_extensions = std::move(extensions);
+  m_pkgToExt = std::move(pkgToExt);
+  m_modeToExt = std::move(modeToExt);
+  m_modeToBoardGame = std::move(modeToBoardGame);
+  m_boardGameToExts = std::move(boardGameToExts);
+  m_modeDisabledPkgs = std::move(modeDisabledPkgs);
+  m_cardPackExtsOrdered = std::move(cardPackExtsOrdered);
+  m_hasMetadata = true;
+  spdlog::info("[PackMan] Loaded pack metadata for {} extension(s), {} mode(s)",
+               m_extensions.size(), m_modeToBoardGame.size());
+}
+
+nlohmann::json PackMan::packEntryJsonLocked(const PackInfo &info,
+                                            bool outdated,
+                                            bool isRequired) const {
+  json obj = {
+    { "name", info.name },
+    { "url", info.url },
+    { "hash", info.hash },
+  };
+  if (outdated) obj["outdated"] = true;
+  if (isRequired) obj["required"] = true;
+
+  auto it = m_extensions.find(info.name);
+  if (it != m_extensions.end()) {
+    const auto &meta = it->second;
+    if (!meta.label.empty()) obj["label"] = meta.label;
+    if (!meta.labelEn.empty()) obj["labelEn"] = meta.labelEn;
+    if (!meta.boardGames.empty()) obj["boardGames"] = meta.boardGames;
+    if (!meta.deps.empty()) obj["deps"] = meta.deps;
+    if (meta.hasCardPack) {
+      obj["hasCardPack"] = true;
+      obj["cardPackOrder"] = meta.cardPackOrder;
+    }
+    if (meta.hasGlobalSkills) obj["hasGlobalSkills"] = true;
+
+    json pkgs = json::array();
+    for (const auto &sp : meta.packages) {
+      json jp = {
+        { "name", sp.name },
+        { "type", sp.type },
+      };
+      if (!sp.label.empty()) jp["label"] = sp.label;
+      if (!sp.labelEn.empty()) jp["labelEn"] = sp.labelEn;
+      if (sp.generalCount > 0) jp["generalCount"] = sp.generalCount;
+      if (sp.cardCount > 0) jp["cardCount"] = sp.cardCount;
+      pkgs.push_back(std::move(jp));
+    }
+    obj["packages"] = std::move(pkgs);
+
+    json modes = json::array();
+    for (const auto &mm : meta.modes) {
+      json jm = {
+        { "name", mm.name },
+        { "gameName", mm.gameName },
+        { "minPlayer", mm.minPlayer },
+        { "maxPlayer", mm.maxPlayer },
+      };
+      if (!mm.label.empty()) jm["label"] = mm.label;
+      if (!mm.labelEn.empty()) jm["labelEn"] = mm.labelEn;
+      if (!mm.playerNums.empty()) jm["playerNums"] = mm.playerNums;
+      modes.push_back(std::move(jm));
+    }
+    obj["modes"] = std::move(modes);
+
+    // 标明该包所属的非 lunarltk 桌游（便于客户端按桌游归组，例如漫威 DLC）
+    json ownedByBgs = json::array();
+    for (const auto &[bgName, extSet] : m_boardGameToExts) {
+      if (bgName != "lunarltk" && extSet.contains(info.name)) {
+        ownedByBgs.push_back(bgName);
+      }
+    }
+    if (!ownedByBgs.empty()) obj["belongBoardGames"] = std::move(ownedByBgs);
+  }
+  return obj;
+}
+
+nlohmann::json PackMan::packEntryJson(const PackInfo &info,
+                                      bool outdated,
+                                      bool isRequired) const {
+  std::lock_guard lock(m_mutex);
+  return packEntryJsonLocked(info, outdated, isRequired);
+}
+
+std::string PackMan::clientCatalogCbor(const std::vector<std::string> &hiddenPacks,
+                                       const std::vector<std::string> &requiredPacks) const {
   static const std::set<std::string> builtinPkgs = {
     "standard", "standard_cards", "maneuvering", "test"
   };
 
+  std::lock_guard lock(m_mutex);
   json arr = json::array();
-  for (const auto &p : catalog()) {
+  for (const auto &p : m_catalog) {
     if (builtinPkgs.contains(p.name)) continue;
     if (std::ranges::find(hiddenPacks, p.name) != hiddenPacks.end()) continue;
-    arr.push_back({
-      { "name", p.name },
-      { "url", p.url },
-      { "hash", p.hash },
-    });
+    bool isReq = std::ranges::find(requiredPacks, p.name) != requiredPacks.end();
+    arr.push_back(packEntryJsonLocked(p, false, isReq));
   }
   auto bin = json::to_cbor(arr);
   return std::string(bin.begin(), bin.end());
+}
+
+std::vector<PackInfo> PackMan::requiredPacksForRoom(
+    const std::string &gameMode,
+    const std::set<std::string> &roomDisabledPacks,
+    const std::vector<std::string> &hiddenPacks,
+    const std::vector<std::string> &requiredPacks) const {
+  static const std::set<std::string> builtinPkgs = {
+    "standard", "standard_cards", "maneuvering", "test"
+  };
+
+  std::lock_guard lock(m_mutex);
+
+  auto isHidden = [&](const std::string &name) {
+    return std::ranges::find(hiddenPacks, name) != hiddenPacks.end();
+  };
+
+  // 元信息尚未加载（例如旧版 freekill-core 或首线程未就绪）：退化为保守全集判断
+  if (!m_hasMetadata) {
+    std::vector<PackInfo> ret;
+    for (const auto &info : m_catalog) {
+      if (builtinPkgs.contains(info.name)) continue;
+      if (isHidden(info.name)) continue;
+      if (roomDisabledPacks.contains(info.name)) continue;
+      ret.push_back(info);
+    }
+    return ret;
+  }
+
+  std::set<std::string> neededExts;
+  for (const auto &req : requiredPacks) {
+    if (!builtinPkgs.contains(req)) {
+      neededExts.insert(req);
+    }
+  }
+
+  // 构建房间实际禁用的大包和小包集合（含 hiddenPacks 与模式白/黑名单）
+  std::set<std::string> effectiveDisabledExts;
+  std::set<std::string> effectiveDisabledPkgs;
+  auto markDisabled = [&](const std::string &name) {
+    effectiveDisabledPkgs.insert(name);
+    effectiveDisabledExts.insert(name);
+    auto extIt = m_extensions.find(name);
+    if (extIt != m_extensions.end()) {
+      for (const auto &sp : extIt->second.packages) {
+        effectiveDisabledPkgs.insert(sp.name);
+      }
+    }
+  };
+
+  for (const auto &d : roomDisabledPacks) markDisabled(d);
+  for (const auto &h : hiddenPacks) markDisabled(h);
+  if (auto mdIt = m_modeDisabledPkgs.find(gameMode); mdIt != m_modeDisabledPkgs.end()) {
+    for (const auto &p : mdIt->second) {
+      effectiveDisabledPkgs.insert(p);
+    }
+  }
+
+  // 模式所属扩展
+  if (auto meIt = m_modeToExt.find(gameMode); meIt != m_modeToExt.end()) {
+    if (!meIt->second.empty() && !builtinPkgs.contains(meIt->second) && !isHidden(meIt->second)) {
+      neededExts.insert(meIt->second);
+    }
+  }
+
+  std::string bgName = "lunarltk";
+  if (auto bgIt = m_modeToBoardGame.find(gameMode); bgIt != m_modeToBoardGame.end() && !bgIt->second.empty()) {
+    bgName = bgIt->second;
+  }
+
+  if (bgName != "lunarltk") {
+    // 独立桌游房间：仅需要该桌游自身扩展及其全部 DLC/补充包，无需下载其它桌游或三国杀包
+    if (auto it = m_boardGameToExts.find(bgName); it != m_boardGameToExts.end()) {
+      for (const auto &ext : it->second) {
+        if (builtinPkgs.contains(ext) || isHidden(ext) || effectiveDisabledExts.contains(ext)) {
+          continue;
+        }
+        neededExts.insert(ext);
+      }
+    }
+  } else {
+    // 三国杀（lunarltk）房间：排除其它独立桌游扩展与纯 UI/皮肤包，仅要求实际启用的扩展
+    std::set<std::string> otherBgExts;
+    for (const auto &[otherBg, extSet] : m_boardGameToExts) {
+      if (otherBg == "lunarltk") continue;
+      otherBgExts.insert(extSet.begin(), extSet.end());
+    }
+
+    int maxCardOrder = -1;
+    for (const auto &info : m_catalog) {
+      if (builtinPkgs.contains(info.name) || info.name == "freekill-core") continue;
+      if (isHidden(info.name) || otherBgExts.contains(info.name)) continue;
+
+      auto extIt = m_extensions.find(info.name);
+      if (extIt == m_extensions.end()) continue;
+      const auto &meta = extIt->second;
+
+      bool extEnabledInRoom = false;
+      bool extCardEnabled = false;
+      for (const auto &sp : meta.packages) {
+        if (sp.type == "ui" || sp.type == "skin") continue;
+        if (effectiveDisabledPkgs.contains(sp.name)) continue;
+
+        if (sp.type == "general" && sp.generalCount > 0) {
+          extEnabledInRoom = true;
+        } else if (sp.type == "card" && sp.cardCount > 0) {
+          extEnabledInRoom = true;
+          extCardEnabled = true;
+        } else if (sp.type == "special" && meta.hasGlobalSkills && !effectiveDisabledExts.contains(info.name)) {
+          extEnabledInRoom = true;
+        }
+      }
+
+      if (extEnabledInRoom) {
+        neededExts.insert(info.name);
+      }
+      if (extCardEnabled && meta.cardPackOrder >= 0) {
+        maxCardOrder = std::max(maxCardOrder, meta.cardPackOrder);
+      }
+    }
+
+    // 卡牌 ID 连续递增分配：若启用了第 K 个非内置卡牌包扩展，
+    // 则其之前加载的所有卡牌包扩展也必须存在于客户端，以保证 card.id 完全对齐。
+    if (maxCardOrder >= 0) {
+      for (int i = 0; i <= maxCardOrder && i < static_cast<int>(m_cardPackExtsOrdered.size()); ++i) {
+        const auto &cardExt = m_cardPackExtsOrdered[i];
+        if (!builtinPkgs.contains(cardExt) && !isHidden(cardExt)) {
+          neededExts.insert(cardExt);
+        }
+      }
+    }
+  }
+
+  // 依赖闭包：自动补全被依赖的前置扩展包
+  std::queue<std::string> q;
+  for (const auto &e : neededExts) q.push(e);
+  while (!q.empty()) {
+    auto cur = std::move(q.front());
+    q.pop();
+    auto it = m_extensions.find(cur);
+    if (it == m_extensions.end()) continue;
+    for (const auto &dep : it->second.deps) {
+      if (builtinPkgs.contains(dep) || isHidden(dep)) continue;
+      if (neededExts.insert(dep).second) {
+        q.push(dep);
+      }
+    }
+  }
+
+  // 按 catalog 顺序输出最终需要校验的包
+  std::vector<PackInfo> ret;
+  for (const auto &info : m_catalog) {
+    if (neededExts.contains(info.name)) {
+      ret.push_back(info);
+    }
+  }
+  return ret;
 }
 
 // RAII wrapper for libgit2 git_repository

@@ -230,6 +230,7 @@ struct RpcPacketBuilder {
           nextKey();
           break;
         case Result:
+          pkt.result = std::string(sv);
           nextKey();
           break;
         default:
@@ -387,6 +388,9 @@ static void init_callbacks() {
   callbacks.byte_string = [](void* self, const cbor_data data, uint64_t len) {
     static_cast<RpcPacketBuilder*>(self)->handleBytes(data, len);
   };
+  callbacks.string = [](void* self, const cbor_data data, uint64_t len) {
+    static_cast<RpcPacketBuilder*>(self)->handleBytes(data, len);
+  };
   callbacks.array_start = [](void* self, uint64_t size) {
     static_cast<RpcPacketBuilder*>(self)->startArray(size);
   };
@@ -512,11 +516,56 @@ RpcLua::~RpcLua() {
   }
 }
 
-void RpcLua::wait(WaitType waitType, const char *method, int id) {
+void RpcLua::wait(WaitType waitType, const char *method, int id, JsonRpcParam *outResult) {
   JsonRpcPacket received_pkt;
 
   while (child_stdout.is_open() && alive()) {
-    received_pkt.reset();
+    if (!cborBuffer.empty()) {
+      received_pkt.reset();
+      cbor_data cbuf = (cbor_data)cborBuffer.data();
+      size_t len = cborBuffer.size();
+
+      auto stat = readJsonRpcPacket(cbuf, len, received_pkt);
+
+      if (stat == CBOR_DECODER_ERROR) {
+        cborBuffer.clear();
+        break;
+      }
+
+      if (stat == CBOR_DECODER_FINISHED) {
+        size_t consumed = cborBuffer.size() - len;
+        bool done = false;
+
+        if ((waitType == WaitForResponse && received_pkt.id == id && received_pkt.method == "" && received_pkt.error.code == 0) ||
+          (waitType == WaitForNotification && received_pkt.id == -1 && received_pkt.method == method)) {
+          if (outResult) {
+            *outResult = std::move(received_pkt.result);
+          }
+          done = true;
+        } else if (received_pkt.error.code != 0) {
+          spdlog::warn("RPC call failed! id={} method={} ec={} msg={}", id, method, received_pkt.error.code, received_pkt.error.message);
+          done = true;
+        } else {
+          auto res = JsonRpc::handleRequest(RpcDispatchers::ServerRpcMethods, received_pkt);
+          if (res) {
+            if (res->error.code < 0) {
+              sendError(child_stdin, *res);
+            } else if (res->id > 0) {
+              sendResponse(child_stdin, *res);
+            } else {
+              // 爆炸罢
+              throw "unknown res type";
+            }
+          }
+        }
+
+        cborBuffer.erase(cborBuffer.begin(), cborBuffer.begin() + static_cast<ptrdiff_t>(consumed));
+        if (done) return;
+        continue;
+      }
+      // CBOR_DECODER_NEDATA: 继续读取后续字节
+    }
+
     boost::system::error_code ec;
     auto read_sz = child_stdout.read_some(asio::buffer(buffer, max_length), ec);
     if (ec) {
@@ -525,51 +574,6 @@ void RpcLua::wait(WaitType waitType, const char *method, int id) {
     }
 
     cborBuffer.insert(cborBuffer.end(), buffer, buffer + read_sz);
-    cbor_data cbuf = (cbor_data)cborBuffer.data(); size_t len = cborBuffer.size();
-
-    auto stat = readJsonRpcPacket(cbuf, len, received_pkt);
-
-    if (stat == CBOR_DECODER_ERROR) {
-      cborBuffer.clear();
-      break;
-    } else {
-      cborBuffer.clear();
-      cborBuffer.insert(cborBuffer.end(), cbuf, cbuf + len);
-      if (stat == CBOR_DECODER_NEDATA) continue;
-    }
-
-    if ((waitType == WaitForResponse && received_pkt.id == id && received_pkt.method == "" && received_pkt.error.code == 0) ||
-      (waitType == WaitForNotification && received_pkt.id == -1 && received_pkt.method == method)) {
-#ifdef RPC_DEBUG
-      spdlog::debug("Me <-- returned {}", toHex({ buffer, read_sz }));
-#endif
-      // 并不关心lua返回了啥；那为什么还要去读取
-      return;
-    } else if (received_pkt.error.code != 0) {
-      spdlog::warn("RPC call failed! id={} method={} ec={} msg={}", id, method, received_pkt.error.code, received_pkt.error.message);
-      return;
-    } else {
-#ifdef RPC_DEBUG
-      spdlog::debug("  Me <-- {} {}", received_pkt.method, toHex({ buffer, read_sz }));
-#endif
-      auto res = JsonRpc::handleRequest(RpcDispatchers::ServerRpcMethods, received_pkt);
-      if (res) {
-        if (res->error.code < 0) {
-          sendError(child_stdin, *res);
-#ifdef RPC_DEBUG
-          spdlog::debug("  Me --> returned an error");
-#endif
-        } else if (res->id > 0) {
-          sendResponse(child_stdin, *res);
-#ifdef RPC_DEBUG
-          spdlog::debug("  Me --> returned some value");
-#endif
-        } else {
-          // 爆炸罢
-          throw "unknown res type";
-        }
-      }
-    }
   }
 
 #ifdef RPC_DEBUG
@@ -594,6 +598,26 @@ void RpcLua::call(const char *func_name, JsonRpcParam param1, JsonRpcParam param
   sendRequest(child_stdin, req);
 
   wait(WaitForResponse, func_name, id);
+}
+
+std::optional<std::string> RpcLua::callString(const char *func_name, JsonRpcParam param1, JsonRpcParam param2, JsonRpcParam param3) {
+  if (!alive()) {
+    return std::nullopt;
+  }
+
+  auto req = JsonRpc::request(func_name, param1, param2, param3);
+  auto id = req.id;
+  sendRequest(child_stdin, req);
+
+  JsonRpcParam out = nullptr;
+  wait(WaitForResponse, func_name, id, &out);
+  if (auto *s = std::get_if<std::string>(&out)) {
+    return *s;
+  }
+  if (auto *sv = std::get_if<std::string_view>(&out)) {
+    return std::string(*sv);
+  }
+  return std::nullopt;
 }
 
 std::string RpcLua::getConnectionInfo() const {
